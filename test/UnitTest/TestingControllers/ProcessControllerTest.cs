@@ -2194,7 +2194,6 @@ public class ProcessControllerTest : IAsyncLifetime
     {
         // No setup required for these services. They are not in use by the ApplicationController
         Mock<IKeyVaultClientWrapper> keyVaultWrapper = new Mock<IKeyVaultClientWrapper>();
-        Mock<IPartiesWithInstancesClient> partiesWrapper = new Mock<IPartiesWithInstancesClient>();
 
         HttpClient client = _factory
             .WithWebHostBuilder(builder =>
@@ -2204,7 +2203,6 @@ public class ProcessControllerTest : IAsyncLifetime
                     services.AddMockRepositories();
 
                     services.AddSingleton(keyVaultWrapper.Object);
-                    services.AddSingleton(partiesWrapper.Object);
                     services.AddSingleton<IPDP, PepWithPDPAuthorizationMockSI>();
                     services.AddSingleton<
                         IPublicSigningKeyProvider,
