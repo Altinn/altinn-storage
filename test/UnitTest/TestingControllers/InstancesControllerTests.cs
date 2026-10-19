@@ -709,9 +709,15 @@ public class InstancesControllerTests : IAsyncLifetime
         InstanceInternal createdInstance = null;
         Mock<IInstanceRepository> repositoryMock = new();
         repositoryMock
-            .Setup(r => r.Create(It.IsAny<InstanceInternal>(), It.IsAny<CancellationToken>()))
+            .Setup(r =>
+                r.Create(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<int>()
+                )
+            )
             .ReturnsAsync(
-                (InstanceInternal toCreate, CancellationToken _) =>
+                (InstanceInternal toCreate, CancellationToken _, int _) =>
                 {
                     toCreate.Id = Guid.NewGuid();
                     toCreate.Versions = new StorageVersions(1, 1);
@@ -796,9 +802,15 @@ public class InstancesControllerTests : IAsyncLifetime
 
         Mock<IInstanceRepository> repositoryMock = new();
         repositoryMock
-            .Setup(r => r.Create(It.IsAny<InstanceInternal>(), It.IsAny<CancellationToken>()))
+            .Setup(r =>
+                r.Create(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<int>()
+                )
+            )
             .ReturnsAsync(
-                (InstanceInternal toCreate, CancellationToken _) =>
+                (InstanceInternal toCreate, CancellationToken _, int _) =>
                 {
                     if (toCreate.Id == Guid.Empty)
                     {
