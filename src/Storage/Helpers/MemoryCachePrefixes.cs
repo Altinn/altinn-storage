@@ -41,7 +41,7 @@ public static class MemoryCachePrefixes
     public const string AzureCredentials = "creds";
 
     /// <summary>
-    /// Blob container clients, followed by <c>org-storageAccountNumber</c>.
+    /// Blob container clients, followed by the container URI.
     /// </summary>
     public const string BlobContainerClient = "blob-";
 

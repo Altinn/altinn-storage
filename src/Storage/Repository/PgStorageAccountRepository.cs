@@ -75,9 +75,9 @@ public class PgStorageAccountRepository(NpgsqlDataSource dataSource) : IStorageA
         try
         {
             return JsonSerializer.Deserialize<StorageAccountProviderInfo>(
-                    document,
-                    StorageAccountProviderInfo.JsonOptions
-                ) ?? throw new JsonException("The provider info document is null.");
+                document,
+                StorageAccountProviderInfo.JsonOptions
+            ) ?? throw new JsonException("The provider info document is null.");
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException)
         {
