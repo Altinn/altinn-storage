@@ -65,11 +65,7 @@ public class StorageAccountTests(DataElementFixture fixture)
     [Fact]
     public async Task ReadAll_ReturnsDocumentsAsTheirVariant()
     {
-        AzureBlobProviderInfo azure = new(
-            "devstoreaccount1",
-            "named-container",
-            new Uri("http://127.0.0.1:10000/devstoreaccount1")
-        );
+        AzureBlobProviderInfo azure = new("devstoreaccount1", "named-container");
         FileSystemProviderInfo fileSystem = new("/data/blobs/ttd");
         short azureId = await _repository.Insert(azure, _org, 1, writable: true);
         short fileSystemId = await _repository.Insert(fileSystem, _org, 2, writable: false);
@@ -131,6 +127,10 @@ public class StorageAccountTests(DataElementFixture fixture)
     [Theory]
     [InlineData("unknown-provider", """{"accountName":"a","container":"c"}""")]
     [InlineData(StorageAccountProviderInfo.AzureBlob, """{"accountName":"a"}""")]
+    [InlineData(
+        StorageAccountProviderInfo.AzureBlob,
+        """{"accountName":"ttdaccount","container":"container","endpoint":"https://evil.example"}"""
+    )]
     public async Task ReadAll_UnreadableRow_ReturnsItAsUnreadableBesideReadableRows(
         string provider,
         string document
@@ -147,9 +147,8 @@ public class StorageAccountTests(DataElementFixture fixture)
 
             Assert.Single(rows.Readable, row => row.Id == readableId);
             Assert.DoesNotContain(rows.Readable, row => row.Id == id);
-            UnreadableStorageAccountRow unreadable = Assert.Single(
-                rows.Unreadable,
-                row => row.Id == id
+            UnreadableStorageAccountRow unreadable = Assert.Single(rows.Unreadable, row =>
+                row.Id == id
             );
             Assert.Equal(provider, unreadable.Provider);
             Assert.Equal(_org, unreadable.Org);
@@ -181,9 +180,8 @@ public class StorageAccountTests(DataElementFixture fixture)
         {
             await startupCheck.StartAsync(CancellationToken.None);
 
-            string critical = Assert.Single(
-                logs.Messages(LogLevel.Critical),
-                message => message.StartsWith($"Storage account {id} ")
+            string critical = Assert.Single(logs.Messages(LogLevel.Critical), message =>
+                message.StartsWith($"Storage account {id} ")
             );
             Assert.Contains("'unknown-provider'", critical);
         }

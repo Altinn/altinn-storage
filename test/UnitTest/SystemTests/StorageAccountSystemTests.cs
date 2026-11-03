@@ -82,7 +82,12 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
     private string AppId => $"{_org}/{_app}";
 
     private Uri PatternContainerUri =>
-        ((AzureBlobProviderInfo)TestStorageAccounts.PatternDefault(_org).ProviderInfo).ContainerUri;
+        AzureBlobLocation
+            .Of(
+                (AzureBlobProviderInfo)TestStorageAccounts.PatternDefault(_org).ProviderInfo,
+                _storageConfiguration
+            )
+            .ContainerUri;
 
     public async Task InitializeAsync()
     {
@@ -113,7 +118,7 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
         // Arrange
         StorageHost host = await StartHost(seedApplication: true);
         BlobContainerClient named = await CreateContainer($"named-{Guid.NewGuid():N}");
-        Uri namedUri = BlobRepositoryAzuriteFixture.ProviderInfo(named.Name).ContainerUri;
+        Uri namedUri = BlobRepositoryAzuriteFixture.ContainerUri(named.Name);
 
         Guid first = await CreateInstance(host);
         Guid second = await CreateInstance(host);
@@ -315,7 +320,7 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
         Assert.Null(Assert.Single(await ReadVersionRows(existing)).StorageAccountId);
         Assert.Equal("kept", await ReadData(host, instance, existing));
         BlobContainerClient missing = new(
-            BlobRepositoryAzuriteFixture.ProviderInfo(missingContainer).ContainerUri,
+            BlobRepositoryAzuriteFixture.ContainerUri(missingContainer),
             SharedKey()
         );
         Assert.False(await missing.ExistsAsync());
@@ -352,12 +357,10 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
             );
 
             // Assert
-            CapturingLoggerProvider.Entry startupLog = Assert.Single(
-                logs.Entries,
-                entry =>
-                    entry.Level == LogLevel.Critical
-                    && entry.Category == typeof(StorageAccountStartupCheck).FullName
-                    && entry.Message.StartsWith($"Storage account {id} ")
+            CapturingLoggerProvider.Entry startupLog = Assert.Single(logs.Entries, entry =>
+                entry.Level == LogLevel.Critical
+                && entry.Category == typeof(StorageAccountStartupCheck).FullName
+                && entry.Message.StartsWith($"Storage account {id} ")
             );
             Assert.Contains("'unknown-provider'", startupLog.Message);
             Assert.Equal(HttpStatusCode.InternalServerError, upload.StatusCode);
@@ -379,12 +382,10 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
             Assert.Equal(readableId, (await host.Resolver.GetById(readableId)).Id);
             Assert.Null((await host.Resolver.ForWrite(_org, 2)).Id);
             Assert.Null((await host.Resolver.ForWrite($"{_org}x", 1)).Id);
-            Assert.Contains(
-                logs.Entries,
-                entry =>
-                    entry.Level == LogLevel.Critical
-                    && entry.Category == typeof(StorageAccountResolver).FullName
-                    && entry.Message.StartsWith($"Storage account {id} ")
+            Assert.Contains(logs.Entries, entry =>
+                entry.Level == LogLevel.Critical
+                && entry.Category == typeof(StorageAccountResolver).FullName
+                && entry.Message.StartsWith($"Storage account {id} ")
             );
         }
         finally
@@ -440,7 +441,7 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
         const int uploadsPerPhase = 10;
         StorageHost host = await StartHost(seedApplication: true);
         BlobContainerClient named = await CreateContainer($"named-{Guid.NewGuid():N}");
-        Uri namedUri = BlobRepositoryAzuriteFixture.ProviderInfo(named.Name).ContainerUri;
+        Uri namedUri = BlobRepositoryAzuriteFixture.ContainerUri(named.Name);
         Guid instance = await CreateInstance(host);
 
         // Act
@@ -460,17 +461,15 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
         HttpResponseMessage[] responses = await Task.WhenAll(uploads);
 
         // Assert
-        Assert.All(
-            responses,
-            response => Assert.Equal(HttpStatusCode.Created, response.StatusCode)
+        Assert.All(responses, response =>
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode)
         );
         IReadOnlyList<BlobVersionAudit.Finding> findings = await Audit(host, namedUri);
         Assert.Equal(2 * uploadsPerPhase, findings.Count);
         BlobVersionAudit.AssertConsistent(findings);
         Assert.True(findings.Count(f => f.Row.StorageAccountId == accountId) >= uploadsPerPhase);
-        Assert.All(
-            findings,
-            f => Assert.True(f.Row.StorageAccountId is null || f.Row.StorageAccountId == accountId)
+        Assert.All(findings, f =>
+            Assert.True(f.Row.StorageAccountId is null || f.Row.StorageAccountId == accountId)
         );
 
         foreach (HttpResponseMessage response in responses)
@@ -514,13 +513,11 @@ public sealed class StorageAccountSystemTests : IAsyncLifetime
                 )
                 .ToDictionary(text => JsonNode.Parse(text)!);
             JsonNode[] requests = [.. messageTexts.Keys];
-            JsonNode patternRequest = Assert.Single(
-                requests,
-                r => r["dataElementId"]!.GetValue<string>() == patternElement.ToString()
+            JsonNode patternRequest = Assert.Single(requests, r =>
+                r["dataElementId"]!.GetValue<string>() == patternElement.ToString()
             );
-            JsonNode namedRequest = Assert.Single(
-                requests,
-                r => r["dataElementId"]!.GetValue<string>() == namedElement.ToString()
+            JsonNode namedRequest = Assert.Single(requests, r =>
+                r["dataElementId"]!.GetValue<string>() == namedElement.ToString()
             );
 
             Assert.Equal(_org, patternRequest["org"]!.GetValue<string>());
