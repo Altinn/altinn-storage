@@ -8,6 +8,7 @@ using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Configuration;
+using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Models;
 using Altinn.Platform.Storage.Repository;
 using Microsoft.AspNetCore.Authorization;
@@ -196,7 +197,7 @@ public class StorageAccessHandler : AuthorizationHandler<AppAccessRequirement>
             }
         }
 
-        return AuthorizationService.PdpDecisionCacheKeyPrefix
+        return MemoryCachePrefixes.PdpDecision
             + subjectKey.ToString()
             + actionKey.ToString()
             + resourceKey.ToString();
