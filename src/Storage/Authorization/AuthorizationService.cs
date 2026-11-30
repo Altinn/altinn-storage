@@ -49,6 +49,12 @@ public class AuthorizationService(
     private readonly IMemoryCache _memoryCache = memoryCache;
     private readonly PepSettings _pepSettings = pepSettings.Value;
 
+    /// <summary>
+    /// The prefix of the keys that PDP decisions are cached under in the shared memory cache.
+    /// <see cref="StorageAccessHandler"/> uses it as well, so that both share the cached decisions.
+    /// </summary>
+    internal const string PdpDecisionCacheKeyPrefix = "PEP:";
+
     private const string XacmlResourceTaskId = "urn:altinn:task";
     private const string XacmlResourceEndId = "urn:altinn:end-event";
     private const string XacmlResourceActionId = "urn:oasis:names:tc:xacml:1.0:action:action-id";
@@ -765,6 +771,9 @@ public class AuthorizationService(
             }
         }
 
-        return subjectKey.ToString() + actionKey.ToString() + resourceKey.ToString();
+        return PdpDecisionCacheKeyPrefix
+            + subjectKey.ToString()
+            + actionKey.ToString()
+            + resourceKey.ToString();
     }
 }

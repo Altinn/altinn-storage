@@ -196,7 +196,10 @@ public class StorageAccessHandler : AuthorizationHandler<AppAccessRequirement>
             }
         }
 
-        return subjectKey.ToString() + actionKey.ToString() + resourceKey.ToString();
+        return AuthorizationService.PdpDecisionCacheKeyPrefix
+            + subjectKey.ToString()
+            + actionKey.ToString()
+            + resourceKey.ToString();
     }
 
     private bool IsValidSyncAdapterRequest(AppAccessRequirement requirement)
