@@ -437,26 +437,7 @@ void Configure(IConfiguration config)
 
     if (config.GetValue("PostgreSqlSettings:MigrateOnStartup", true))
     {
-        ConsoleTraceService traceService = new() { IsDebugEnabled = true };
-        string connectionString = string.Format(
-            config.GetValue<string>("PostgreSqlSettings:AdminConnectionString"),
-            config.GetValue<string>("PostgreSqlSettings:StorageDbAdminPwd")
-        );
-        app.UseYuniql(
-            new PostgreSqlDataService(traceService),
-            new PostgreSqlBulkImportService(traceService),
-            traceService,
-            new Yuniql.AspNetCore.Configuration
-            {
-                Workspace = Path.Combine(
-                    Environment.CurrentDirectory,
-                    config.GetValue<string>("PostgreSqlSettings:WorkspacePath")
-                ),
-                ConnectionString = connectionString,
-                IsAutoCreateDatabase = false,
-                IsDebug = true,
-            }
-        );
+        RunMigrations(config);
     }
 
     if (app.Environment.IsDevelopment())
@@ -470,4 +451,28 @@ void Configure(IConfiguration config)
     app.UseAuthorization();
     app.MapControllers();
     app.MapHealthChecks("/health");
+}
+
+void RunMigrations(IConfiguration config)
+{
+    ConsoleTraceService traceService = new() { IsDebugEnabled = true };
+    string connectionString = string.Format(
+        config.GetValue<string>("PostgreSqlSettings:AdminConnectionString"),
+        config.GetValue<string>("PostgreSqlSettings:StorageDbAdminPwd")
+    );
+    app.UseYuniql(
+        new PostgreSqlDataService(traceService),
+        new PostgreSqlBulkImportService(traceService),
+        traceService,
+        new Yuniql.AspNetCore.Configuration
+        {
+            Workspace = Path.Combine(
+                Environment.CurrentDirectory,
+                config.GetValue<string>("PostgreSqlSettings:WorkspacePath")
+            ),
+            ConnectionString = connectionString,
+            IsAutoCreateDatabase = false,
+            IsDebug = true,
+        }
+    );
 }
