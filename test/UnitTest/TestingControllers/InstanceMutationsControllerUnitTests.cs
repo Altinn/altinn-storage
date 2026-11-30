@@ -1595,8 +1595,13 @@ public class InstanceMutationsControllerUnitTests
         );
     }
 
-    [Fact]
-    public async Task CommitMutation_DeleteInstanceHard_WithExpectedProcessingButNoTerminalState_ReturnsBadRequest()
+    [Theory]
+    [InlineData(StorageHeaders.IfInstanceVersionMatch)]
+    [InlineData(StorageHeaders.IfProcessStateVersionMatch)]
+    [InlineData(StorageHeaders.IdempotencyKey)]
+    public async Task CommitMutation_DeleteInstanceHard_WithExpectedProcessingButMissingWorkflowHeader_ReturnsBadRequest(
+        string missingHeader
+    )
     {
         Guid instanceGuid = Guid.NewGuid();
         InstanceInternal instanceInternal = CreateAggregateInstanceInternal(instanceGuid, []);
@@ -1618,14 +1623,19 @@ public class InstanceMutationsControllerUnitTests
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
             instanceGuid,
-            CancellationToken.None
+            CancellationToken.None,
+            ifInstanceVersionMatch: missingHeader == StorageHeaders.IfInstanceVersionMatch
+                ? null
+                : "12",
+            ifProcessStateVersionMatch: missingHeader == StorageHeaders.IfProcessStateVersionMatch
+                ? null
+                : "8",
+            idempotencyKeyHeader: missingHeader == StorageHeaders.IdempotencyKey
+                ? null
+                : Guid.NewGuid().ToString()
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "deleteInstance cannot be combined with other aggregate mutation operations.",
-            badRequest.Value
-        );
+        Assert.IsType<BadRequestObjectResult>(result.Result);
         fixture.InstanceRepository.Verify(
             repository =>
                 repository.GetOne(
@@ -1635,6 +1645,152 @@ public class InstanceMutationsControllerUnitTests
                 ),
             Times.Never
         );
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Fact]
+    public async Task CommitMutation_DeleteInstanceHard_WhenServiceOwnerDeletesAnInstanceItsWorkflowHolds_AppliesFencedDelete()
+    {
+        const int instanceVersion = 12;
+        const int processStateVersion = 8;
+        Guid instanceGuid = Guid.NewGuid();
+        Guid idempotencyKey = Guid.NewGuid();
+        InstanceInternal instanceInternal = CreateAggregateInstanceInternal(
+            instanceGuid,
+            [],
+            new StorageVersions(instanceVersion, processStateVersion)
+        );
+        instanceInternal.Process = new ProcessState
+        {
+            Status = ProcessStatus.Processing,
+            CurrentTask = new ProcessElementInfo { ElementId = "Task_1" },
+        };
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            instanceInternal,
+            CreateAggregateApplication(),
+            """
+            {
+              "expectedProcessStatus": "processing",
+              "deleteInstance": {
+                "hard": true
+              }
+            }
+            """
+        );
+        fixture.HttpContext.User = CreateOrgPrincipal(_org);
+        fixture
+            .InstanceEventService.Setup(service =>
+                service.BuildInstanceEvent(InstanceEventType.Deleted, It.IsAny<InstanceInternal>())
+            )
+            .Returns(
+                (InstanceEventType eventType, InstanceInternal instance) =>
+                    new InstanceEvent
+                    {
+                        EventType = eventType.ToString(),
+                        InstanceId = instance.Id.ToString(),
+                        InstanceOwnerPartyId = instance.InstanceOwner.PartyId,
+                    }
+            );
+        InstanceMutationCommit capturedMutation = null;
+        SetupCapturingMutationRepository(
+            fixture,
+            instanceGuid,
+            mutation => capturedMutation = mutation,
+            mutation =>
+                CreateApplyResult(
+                    instanceInternal,
+                    mutation,
+                    new StorageVersions(instanceVersion + 1, processStateVersion)
+                )
+        );
+
+        ActionResult<InstanceMutationResponse> actionResult = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None,
+            ifInstanceVersionMatch: instanceVersion.ToString(
+                System.Globalization.CultureInfo.InvariantCulture
+            ),
+            ifProcessStateVersionMatch: processStateVersion.ToString(
+                System.Globalization.CultureInfo.InvariantCulture
+            ),
+            idempotencyKeyHeader: idempotencyKey.ToString()
+        );
+
+        OkObjectResult ok = Assert.IsType<OkObjectResult>(actionResult.Result);
+        InstanceMutationResponse response = Assert.IsType<InstanceMutationResponse>(ok.Value);
+        Assert.True(response.Instance.Status.IsHardDeleted);
+
+        Assert.NotNull(capturedMutation);
+        Assert.Equal(instanceVersion, capturedMutation.ExpectedInstanceVersion);
+        Assert.Equal(processStateVersion, capturedMutation.ExpectedProcessStateVersion);
+        Assert.Equal(idempotencyKey, capturedMutation.IdempotencyKey);
+        Assert.True(capturedMutation.InstanceUpdates.Status.IsHardDeleted);
+        Assert.Contains(nameof(InstanceInternal.Status), capturedMutation.InstanceUpdateProperties);
+        Assert.DoesNotContain(
+            nameof(InstanceInternal.Process),
+            capturedMutation.InstanceUpdateProperties
+        );
+        InstanceEvent deletedEvent = Assert.Single(capturedMutation.InstanceEvents);
+        Assert.Equal(InstanceEventType.Deleted.ToString(), deletedEvent.EventType);
+        fixture.PolicyAuthorizationService.Verify(
+            service =>
+                service.AuthorizeAsync(
+                    It.IsAny<System.Security.Claims.ClaimsPrincipal>(),
+                    It.IsAny<object>(),
+                    AuthzConstants.POLICY_INSTANCE_DELETE
+                ),
+            Times.Never
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task CommitMutation_DeleteInstanceHard_WhenAnyoneButTheServiceOwnerDeletesAnInstanceAWorkflowHolds_ReturnsForbid(
+        string callerOrg
+    )
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instanceInternal = CreateAggregateInstanceInternal(
+            instanceGuid,
+            [],
+            new StorageVersions(12, 8)
+        );
+        instanceInternal.Process = new ProcessState
+        {
+            Status = ProcessStatus.Processing,
+            CurrentTask = new ProcessElementInfo { ElementId = "Task_1" },
+        };
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            instanceInternal,
+            CreateAggregateApplication(),
+            """
+            {
+              "expectedProcessStatus": "processing",
+              "deleteInstance": {
+                "hard": true
+              }
+            }
+            """
+        );
+        if (callerOrg is not null)
+        {
+            fixture.HttpContext.User = CreateOrgPrincipal(callerOrg);
+        }
+
+        ActionResult<InstanceMutationResponse> actionResult = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None,
+            ifInstanceVersionMatch: "12",
+            ifProcessStateVersionMatch: "8",
+            idempotencyKeyHeader: Guid.NewGuid().ToString()
+        );
+
+        Assert.IsType<ForbidResult>(actionResult.Result);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -1840,6 +1996,61 @@ public class InstanceMutationsControllerUnitTests
             CreateAggregateInstanceInternal(instanceGuid, []),
             CreateAggregateApplication(),
             mutationJson
+        );
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None,
+            ifInstanceVersionMatch: "12",
+            ifProcessStateVersionMatch: "8",
+            idempotencyKeyHeader: Guid.NewGuid().ToString()
+        );
+
+        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Equal(
+            "deleteInstance cannot be combined with other aggregate mutation operations.",
+            badRequest.Value
+        );
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Theory]
+    [InlineData(
+        """
+        "dataValues": { "unrelated": "update" }
+        """
+    )]
+    [InlineData(
+        """
+        "deleteDataElements": [{ "dataElementId": "11111111-1111-1111-1111-111111111111" }]
+        """
+    )]
+    [InlineData(
+        """
+        "processState": { "state": { "status": "idle" } }
+        """
+    )]
+    [InlineData(
+        """
+        "processState": { "events": [{ "eventType": "process_AbandonTask" }] }
+        """
+    )]
+    public async Task CommitMutation_DeleteInstanceHard_WhenWorkflowHoldsTheInstanceAndRequestCarriesMore_ReturnsBadRequest(
+        string otherOperation
+    )
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            CreateAggregateInstanceInternal(instanceGuid, []),
+            CreateAggregateApplication(),
+            $$"""
+            {
+              "expectedProcessStatus": "processing",
+              {{otherOperation}},
+              "deleteInstance": { "hard": true }
+            }
+            """
         );
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,

@@ -2775,6 +2775,51 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
     }
 
+    [Fact]
+    public async Task AggregateMutation_DeleteInstanceHeldByWorkflow_AppliesFencedDelete()
+    {
+        // Arrange
+        Guid instanceGuid = _instance.Id;
+        await SetStoredProcessStatus(instanceGuid, ProcessStatus.Processing);
+        int previousInstanceVersion = await ReadInstanceVersion(instanceGuid);
+        int previousProcessStateVersion = await ReadProcessStateVersion(instanceGuid);
+        DateTime deletedAt = new(
+            (DateTime.UtcNow.Ticks / TimeSpan.TicksPerMicrosecond) * TimeSpan.TicksPerMicrosecond,
+            DateTimeKind.Utc
+        );
+        InstanceMutationCommit mutation = CreateDeleteInstanceMutation(
+            deletedAt,
+            previousInstanceVersion,
+            Guid.NewGuid()
+        ) with
+        {
+            ExpectedProcessStateVersion = previousProcessStateVersion,
+        };
+
+        // Act
+        InstanceMutationApplyResult result = await dataElementFixture.InstanceMutationRepo.Apply(
+            instanceGuid,
+            _instanceInternalId,
+            mutation
+        );
+        InstanceInternal updatedInternal = await dataElementFixture.InstanceRepo.GetOne(
+            instanceGuid,
+            false,
+            CancellationToken.None
+        );
+
+        // Assert
+        Assert.False(result.Replayed);
+        Assert.True(updatedInternal.Status.IsHardDeleted);
+        Assert.Equal(deletedAt, updatedInternal.Status.HardDeleted);
+        Assert.Equal(previousInstanceVersion + 1, result.Instance.Versions.InstanceVersion);
+        Assert.Equal(previousProcessStateVersion, result.Instance.Versions.ProcessStateVersion);
+        Assert.Equal(
+            1,
+            await CountInstanceEvents(instanceGuid, InstanceEventType.Deleted.ToString())
+        );
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
