@@ -106,7 +106,7 @@ public class PgApplicationRepository : IApplicationRepository
         CancellationToken cancellationToken = default
     )
     {
-        string cacheKey = $"aid:{appId}";
+        string cacheKey = GetCacheKey(appId);
         if (!_memoryCache.TryGetValue(cacheKey, out Application application))
         {
             await using NpgsqlCommand pgcom = _dataSource.CreateCommand(_readByIdSql);
@@ -142,6 +142,7 @@ public class PgApplicationRepository : IApplicationRepository
 
         await pgcom.ExecuteNonQueryAsync();
 
+        _memoryCache.Remove(GetCacheKey(item.Id));
         return item;
     }
 
@@ -158,7 +159,7 @@ public class PgApplicationRepository : IApplicationRepository
 
         await pgcom.ExecuteNonQueryAsync();
 
-        _memoryCache.Set(item.Id, item, _cacheEntryOptionsMetadata);
+        _memoryCache.Remove(GetCacheKey(item.Id));
         return item;
     }
 
@@ -170,6 +171,7 @@ public class PgApplicationRepository : IApplicationRepository
         pgcom.Parameters.AddWithValue(NpgsqlDbType.Text, org);
 
         var rc = await pgcom.ExecuteNonQueryAsync();
+        _memoryCache.Remove(GetCacheKey(appId));
         return rc == 1;
     }
 
@@ -203,4 +205,6 @@ public class PgApplicationRepository : IApplicationRepository
     {
         return appId.Split('/')[1];
     }
+
+    private static string GetCacheKey(string appId) => $"aid:{appId}";
 }
