@@ -211,6 +211,11 @@ public class MessageBoxInstancesController : ControllerBase
             return NotFound($"Could not find instance {instanceOwnerPartyId}/{instanceGuid}");
         }
 
+        if (_authorizationService.GetHardDeletedProblem(instance) is { } hardDeletedProblem)
+        {
+            return hardDeletedProblem.ToResult();
+        }
+
         bool includeInstantiate = false;
         if (instance.Status.IsArchived)
         {
@@ -357,14 +362,17 @@ public class MessageBoxInstancesController : ControllerBase
                 cancellationToken,
                 syncAdapterBypass: true
             );
+        if (
+            instance?.Status.IsHardDeleted == true
+            || problem?.Type == AuthorizationProblems.HardDeletedType
+        )
+        {
+            return NotFound("Instance was permanently deleted and cannot be restored.");
+        }
+
         if (instance is null)
         {
             return problem!.ToResult();
-        }
-
-        if (instance.Status.IsHardDeleted)
-        {
-            return NotFound("Instance was permanently deleted and cannot be restored.");
         }
         else if (instance.Status.IsSoftDeleted)
         {

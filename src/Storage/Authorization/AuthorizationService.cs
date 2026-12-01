@@ -239,6 +239,11 @@ public class AuthorizationService(
         string task = null
     )
     {
+        if (GetHardDeletedProblem(instance) is { } hardDeletedProblem)
+        {
+            return hardDeletedProblem;
+        }
+
         string org = instance.Org;
         string app = instance.AppId.Split('/')[1];
         int instanceOwnerPartyId = int.Parse(instance.InstanceOwner.PartyId);
@@ -322,6 +327,11 @@ public class AuthorizationService(
         if (instance is null)
         {
             return AuthorizationProblems.Forbidden();
+        }
+
+        if (GetHardDeletedProblem(instance) is { } hardDeletedProblem)
+        {
+            return hardDeletedProblem;
         }
 
         ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
@@ -455,6 +465,11 @@ public class AuthorizationService(
         if (actions.Count == 0)
         {
             return AuthorizationProblems.Forbidden();
+        }
+
+        if (GetHardDeletedProblem(instance) is { } hardDeletedProblem)
+        {
+            return hardDeletedProblem;
         }
 
         ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
@@ -998,4 +1013,40 @@ public class AuthorizationService(
     /// <inheritdoc />
     public bool IsCalledByApp(InstanceInternal instance) =>
         _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+
+    /// <inheritdoc />
+    public ProblemDetails GetHardDeletedProblem(InstanceInternal instance)
+    {
+        if (instance?.Status is not { IsHardDeleted: true } status)
+        {
+            return null;
+        }
+
+        if (_claimsPrincipalProvider.GetUser().GetOrg() == instance.Org || HasSyncAdapterScope())
+        {
+            return null;
+        }
+
+        if (
+            status.HardDeleted is { } hardDeleted
+            && DateTime.UtcNow
+                < AsUtc(hardDeleted).AddMinutes(_settings.HardDeletedInstanceUserAccessMinutes)
+        )
+        {
+            return null;
+        }
+
+        return AuthorizationProblems.HardDeleted(
+            int.Parse(instance.InstanceOwner.PartyId),
+            instance.Id
+        );
+    }
+
+    /// <summary>
+    /// Storage writes its timestamps in UTC, so a timestamp without a kind is read as UTC.
+    /// </summary>
+    private static DateTime AsUtc(DateTime timestamp) =>
+        timestamp.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)
+            : timestamp.ToUniversalTime();
 }

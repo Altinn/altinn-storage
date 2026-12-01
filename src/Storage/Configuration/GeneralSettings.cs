@@ -124,4 +124,13 @@ public class GeneralSettings
     /// </summary>
     [Range(1, 3600)]
     public int FileScanReadUrlLifetimeSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Gets or sets how many minutes after an instance is hard deleted the instance owner and other users can
+    /// still read it and its data. The app shows the receipt in this time, also when it deletes the instance
+    /// at process end. After it, only the service owner that owns the app and the sync adapter reach the
+    /// instance, and other callers get 404.
+    /// </summary>
+    [Range(0, 1440)]
+    public int HardDeletedInstanceUserAccessMinutes { get; set; } = 10;
 }

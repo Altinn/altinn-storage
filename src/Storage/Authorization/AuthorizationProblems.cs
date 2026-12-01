@@ -66,6 +66,23 @@ internal static class AuthorizationProblems
         };
 
     /// <summary>
+    /// 404: the instance is hard deleted, and the caller's access to it has ended.
+    /// </summary>
+    internal static ProblemDetails HardDeleted(int instanceOwnerPartyId, Guid instanceGuid) =>
+        new()
+        {
+            Status = StatusCodes.Status404NotFound,
+            Type = HardDeletedType,
+            Title = "Instance not found",
+            Detail = $"Instance {instanceOwnerPartyId}/{instanceGuid} is permanently deleted.",
+        };
+
+    /// <summary>
+    /// The problem type of <see cref="HardDeleted"/>.
+    /// </summary>
+    internal const string HardDeletedType = "instance_hard_deleted";
+
+    /// <summary>
     /// 403: the app does not let the instance be deleted yet (<c>PreventInstanceDeletionForDays</c>).
     /// </summary>
     internal static ProblemDetails DeletionPrevented() =>
