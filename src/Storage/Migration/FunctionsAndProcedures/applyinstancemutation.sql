@@ -83,8 +83,15 @@ BEGIN
         ELSE _currentinstanceversion
     END;
 
+    -- A hard delete of an instance that a workflow holds raises the process state version
+    -- too, so that a write the workflow fenced on the version it last saw is refused.
     _newprocessstateversion := CASE
         WHEN NULLIF(_instanceupdate -> 'process', 'null'::JSONB) IS NOT NULL
+            OR (
+                _currentprocessstatus <> 'idle'
+                AND COALESCE((_instanceupdate -> 'status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+                AND NOT COALESCE((_composedinstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+            )
             THEN _currentprocessstateversion + 1
         ELSE _currentprocessstateversion
     END;
