@@ -1036,7 +1036,7 @@ public class AuthorizationService(
             return null;
         }
 
-        return AuthorizationProblems.HardDeleted(
+        return AuthorizationProblems.NotFound(
             int.Parse(instance.InstanceOwner.PartyId),
             instance.Id
         );

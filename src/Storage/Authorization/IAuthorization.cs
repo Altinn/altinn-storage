@@ -170,7 +170,9 @@ public interface IAuthorization
     /// so that the app can show the receipt. The service owner that owns the app and the sync adapter keep
     /// access until the cleanup removes the instance.
     /// </summary>
-    /// <returns>Null when the user may reach the instance, otherwise 404.</returns>
+    /// <returns>
+    /// Null when the user may reach the instance, otherwise the same 404 as for an instance that does not exist.
+    /// </returns>
     public ProblemDetails? GetHardDeletedProblem(InstanceInternal instance);
 
     /// <summary>
