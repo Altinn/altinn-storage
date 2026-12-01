@@ -41,6 +41,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Npgsql;
+using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -198,7 +199,11 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
 
     services
         .AddOpenTelemetry()
-        .ConfigureResource(resourceBuilder => resourceBuilder.AddAttributes(attributes))
+        // The environment variable detector comes last so that OTEL_SERVICE_NAME and
+        // OTEL_RESOURCE_ATTRIBUTES take precedence over the attributes above.
+        .ConfigureResource(resourceBuilder =>
+            resourceBuilder.AddAttributes(attributes).AddEnvironmentVariableDetector()
+        )
         .WithMetrics(metrics =>
         {
             metrics.AddAspNetCoreInstrumentation();
@@ -232,6 +237,11 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
         AddAzureMonitorTelemetryExporters(services, applicationInsightsConnectionString);
     }
 
+    if (!string.IsNullOrWhiteSpace(config["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+    {
+        services.AddOpenTelemetry().UseOtlpExporter();
+    }
+
     services.AddControllersWithViews().AddNewtonsoftJson();
     services.AddMemoryCache();
     services.AddHealthChecks().AddCheck<HealthCheck>("storage_health_check");
@@ -242,7 +252,11 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
     services.AddAspNetCoreMetricsEnricher();
 
     services.Configure<AzureStorageConfiguration>(config.GetSection("AzureStorageConfiguration"));
-    services.Configure<GeneralSettings>(config.GetSection("GeneralSettings"));
+    services
+        .AddOptions<GeneralSettings>()
+        .Bind(config.GetSection("GeneralSettings"))
+        .ValidateDataAnnotations()
+        .ValidateOnStart();
     services.Configure<KeyVaultSettings>(config.GetSection("kvSetting"));
     services.Configure<PepSettings>(config.GetSection("PepSettings"));
     services.Configure<PlatformSettings>(config.GetSection("PlatformSettings"));
@@ -253,7 +267,8 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
     services.Configure<StorageCleanupSettings>(config.GetSection("StorageCleanupSettings"));
     services.Configure<WolverineSettings>(config.GetSection("WolverineSettings"));
 
-    services.AddSingleton<IAuthorizationHandler, AccessTokenHandler>();
+    services.AddSingleton<IAuthorizationHandler, PlatformAccessTokenAppHandler>();
+    services.AddSingleton<IAccessTokenValidator, AccessTokenValidator>();
     services.AddSingleton<IPublicSigningKeyProvider, PublicSigningKeyProvider>();
 
     services
@@ -304,8 +319,8 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
         .AddPolicy(AuthzConstants.POLICY_CORRESPONDENCE_SBLBRIDGE, policy =>
             policy.Requirements.Add(new ScopeAccessRequirement("altinn:correspondence.sblbridge"))
         )
-        .AddPolicy("PlatformAccess", policy =>
-            policy.Requirements.Add(new AccessTokenRequirement())
+        .AddPolicy(AuthzConstants.POLICY_PLATFORM_FILE_SCAN, policy =>
+            policy.Requirements.Add(new PlatformAccessTokenAppRequirement("platform", "file-scan"))
         );
 
     services.AddSingleton<ClientIpCheckActionFilterAttribute>(container =>
@@ -319,13 +334,7 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
     services.AddHttpContextAccessor();
     services.AddSingleton<IClaimsPrincipalProvider, ClaimsPrincipalProvider>();
 
-    PostgreSqlSettings postgresSettings = config
-        .GetSection("PostgreSqlSettings")
-        .Get<PostgreSqlSettings>();
-    services.AddRepositoriesPostgreSQL(
-        string.Format(postgresSettings.ConnectionString, postgresSettings.StorageDbPwd),
-        postgresSettings.LogParameters
-    );
+    services.AddRepositoriesPostgreSQL();
 
     services.AddScoped<MetricsApiKeyFilter>();
 
@@ -426,6 +435,26 @@ void Configure(IConfiguration config)
         app.UseExceptionHandler("/storage/api/v1/error");
     }
 
+    if (config.GetValue("PostgreSqlSettings:MigrateOnStartup", true))
+    {
+        RunMigrations(config);
+    }
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI(SwaggerExtensions.ConfigureSwaggerUI);
+    }
+
+    app.UseRouting();
+    app.UseAuthentication();
+    app.UseAuthorization();
+    app.MapControllers();
+    app.MapHealthChecks("/health");
+}
+
+void RunMigrations(IConfiguration config)
+{
     ConsoleTraceService traceService = new() { IsDebugEnabled = true };
     string connectionString = string.Format(
         config.GetValue<string>("PostgreSqlSettings:AdminConnectionString"),
@@ -446,16 +475,4 @@ void Configure(IConfiguration config)
             IsDebug = true,
         }
     );
-
-    if (app.Environment.IsDevelopment())
-    {
-        app.UseSwagger();
-        app.UseSwaggerUI(SwaggerExtensions.ConfigureSwaggerUI);
-    }
-
-    app.UseRouting();
-    app.UseAuthentication();
-    app.UseAuthorization();
-    app.MapControllers();
-    app.MapHealthChecks("/health");
 }

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.UnitTest.Extensions;
+using Altinn.Platform.Storage.UnitTest.Fixture;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,17 +39,34 @@ public static class ServiceUtil
         return _serviceProvider.Value.GetRequiredService<NpgsqlDataSource>();
     }
 
+    /// <summary>
+    /// Applies the migrations to the test database one time for each test run.
+    /// Test hosts do not apply the migrations, because Yuniql keeps its settings in one static instance.
+    /// Hosts that start at the same time would write over the settings of other hosts.
+    /// </summary>
+    public static void EnsureDatabaseMigrated()
+    {
+        _ = _serviceProvider.Value;
+    }
+
     public static string GetAppsettingsPath()
     {
         return "appsettings.unittest.json";
     }
 
+    /// <summary>
+    /// Adds appsettings.unittest.json, pointed at the PostgreSQL and Azurite test containers.
+    /// </summary>
+    public static IConfigurationBuilder AddTestSettings(this IConfigurationBuilder builder)
+    {
+        return builder
+            .AddJsonFile(GetAppsettingsPath())
+            .AddInMemoryCollection(TestContainers.Settings);
+    }
+
     private static ServiceProvider BuildServiceProvider()
     {
-        var config = new ConfigurationBuilder()
-            .AddJsonFile(GetAppsettingsPath())
-            .AddEnvironmentVariables()
-            .Build();
+        var config = new ConfigurationBuilder().AddTestSettings().Build();
 
         WebApplication.CreateBuilder().Build().SetUpPostgreSql(true, config);
 
