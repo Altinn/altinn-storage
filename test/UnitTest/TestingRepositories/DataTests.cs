@@ -2820,8 +2820,12 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
     }
 
-    [Fact]
-    public async Task AggregateMutation_WorkflowWriteAfterItsInstanceWasDeleted_ReturnsPreconditionFailed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AggregateMutation_WorkflowWriteAfterItsInstanceWasDeleted_ReturnsNotFound(
+        bool fencedOnTheVersionsAfterTheDelete
+    )
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -2840,6 +2844,8 @@ public class DataTests(DataElementFixture dataElementFixture)
                 ExpectedProcessStateVersion = processStateVersionTheWorkflowSaw,
             }
         );
+        int instanceVersionAfterTheDelete = await ReadInstanceVersion(instanceGuid);
+        int processStateVersionAfterTheDelete = await ReadProcessStateVersion(instanceGuid);
         InstanceMutationCommit workflowWrite = new(
             [],
             [],
@@ -2854,25 +2860,29 @@ public class DataTests(DataElementFixture dataElementFixture)
                 },
             },
             [nameof(InstanceInternal.Process)],
-            ExpectedInstanceVersion: null,
-            ExpectedProcessStateVersion: processStateVersionTheWorkflowSaw,
+            ExpectedInstanceVersion: fencedOnTheVersionsAfterTheDelete
+                ? instanceVersionAfterTheDelete
+                : null,
+            ExpectedProcessStateVersion: fencedOnTheVersionsAfterTheDelete
+                ? processStateVersionAfterTheDelete
+                : processStateVersionTheWorkflowSaw,
             []
         );
 
         // Act
-        ProcessStateVersionMismatchException exception =
-            await Assert.ThrowsAsync<ProcessStateVersionMismatchException>(() =>
-                dataElementFixture.InstanceMutationRepo.Apply(
-                    instanceGuid,
-                    _instanceInternalId,
-                    workflowWrite
-                )
-            );
+        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
+            dataElementFixture.InstanceMutationRepo.Apply(
+                instanceGuid,
+                _instanceInternalId,
+                workflowWrite
+            )
+        );
 
         // Assert
-        Assert.Equal(HttpStatusCode.PreconditionFailed, exception.StatusCodeSuggestion);
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCodeSuggestion);
+        Assert.Equal(processStateVersionTheWorkflowSaw + 1, processStateVersionAfterTheDelete);
         Assert.Equal(
-            processStateVersionTheWorkflowSaw + 1,
+            processStateVersionAfterTheDelete,
             await ReadProcessStateVersion(instanceGuid)
         );
         InstanceInternal stored = await dataElementFixture.InstanceRepo.GetOne(
