@@ -76,6 +76,15 @@ public class MessageBoxInstancesController : ControllerBase
     /// <returns>List of messagebox instances</returns>
     [Authorize]
     [HttpPost("search")]
+    [ProducesResponseType<List<MessageBoxInstance>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
     public async Task<ActionResult> SearchMessageBoxInstances(
         [FromBody] MessageBoxQueryModel queryModel,
         CancellationToken cancellationToken
@@ -167,6 +176,15 @@ public class MessageBoxInstancesController : ControllerBase
     /// <returns>list of instances</returns>
     [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
+    [ProducesResponseType<MessageBoxInstance>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
     public async Task<ActionResult> GetMessageBoxInstance(
         int instanceOwnerPartyId,
         Guid instanceGuid,
@@ -244,6 +262,15 @@ public class MessageBoxInstancesController : ControllerBase
     /// <returns>list of instances</returns>
     [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}/events")]
+    [ProducesResponseType<List<SblInstanceEvent>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
     public async Task<ActionResult> GetMessageBoxInstanceEvents(
         [FromRoute] int instanceOwnerPartyId,
         [FromRoute] Guid instanceGuid
@@ -305,7 +332,16 @@ public class MessageBoxInstancesController : ControllerBase
     /// <returns>True if the instance was restored.</returns>
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/undelete")]
+    [ProducesResponseType<bool>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
     public async Task<ActionResult> Undelete(
         int instanceOwnerPartyId,
         Guid instanceGuid,
@@ -390,7 +426,16 @@ public class MessageBoxInstancesController : ControllerBase
     /// DELETE /instances/{instanceId}?instanceOwnerPartyId={instanceOwnerPartyId}?hard={bool}
     [Authorize]
     [HttpDelete("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
+    [ProducesResponseType<bool>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
     public async Task<ActionResult> Delete(
         Guid instanceGuid,
         int instanceOwnerPartyId,
