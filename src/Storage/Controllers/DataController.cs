@@ -299,7 +299,13 @@ public class DataController : ControllerBase
             return instanceError;
         }
 
-        if (await _authorizationService.AuthorizeEnrichedInstanceAction(instance, "read") is false)
+        if (
+            await _authorizationService.AuthorizeEnrichedInstanceAction(
+                instance,
+                AuthorizationActions.Read
+            )
+            is false
+        )
         {
             return Forbid();
         }
@@ -484,7 +490,10 @@ public class DataController : ControllerBase
 
         if (
             User.GetOrg() != instance.Org
-            || await _authorizationService.AuthorizeEnrichedInstanceAction(instance, "read")
+            || await _authorizationService.AuthorizeEnrichedInstanceAction(
+                instance,
+                AuthorizationActions.Read
+            )
                 is false
         )
         {
@@ -593,7 +602,13 @@ public class DataController : ControllerBase
             return instanceError;
         }
 
-        if (await _authorizationService.AuthorizeEnrichedInstanceAction(instance, "read") is false)
+        if (
+            await _authorizationService.AuthorizeEnrichedInstanceAction(
+                instance,
+                AuthorizationActions.Read
+            )
+            is false
+        )
         {
             return Forbid();
         }
