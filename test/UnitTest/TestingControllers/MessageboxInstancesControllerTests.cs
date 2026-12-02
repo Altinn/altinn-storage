@@ -830,6 +830,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
             .ReturnsAsync(new InstanceQueryResult { Exception = "query failed" });
         MessageBoxInstancesController controller = new(
             repository.Object,
+            repository.Object,
             Mock.Of<IInstanceEventRepository>(),
             Mock.Of<ITextRepository>(),
             Mock.Of<IApplicationRepository>(),
@@ -1713,6 +1714,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         IAuthorization authorization = CreateAuthorization(instanceRepository, permitted: false);
         var sut = new MessageBoxInstancesController(
             instanceRepository,
+            instanceRepository,
             repoMock.Object,
             null,
             null,
@@ -1765,6 +1767,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
             == Task.FromResult(CreateAuthorizableInstance())
         );
         var sut = new MessageBoxInstancesController(
+            instanceRepository,
             instanceRepository,
             repoMock.Object,
             null,
@@ -1830,6 +1833,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         );
         var sut = new MessageBoxInstancesController(
             instanceRepository,
+            instanceRepository,
             repoMock.Object,
             null,
             null,
@@ -1886,6 +1890,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
             == Task.FromResult(CreateAuthorizableInstance())
         );
         var sut = new MessageBoxInstancesController(
+            instanceRepository,
             instanceRepository,
             repoMock.Object,
             null,
@@ -1948,6 +1953,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
             .ReturnsAsync((new Application { Id = internalInstance.AppId }, null));
         MessageBoxInstancesController controller = new(
             repository.Object,
+            repository.Object,
             instanceEventRepository.Object,
             Mock.Of<ITextRepository>(),
             Mock.Of<IApplicationRepository>(),
@@ -1997,6 +2003,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
             .Setup(r => r.GetOne(instance.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(instance);
         MessageBoxInstancesController sut = new(
+            instanceRepository.Object,
             instanceRepository.Object,
             Mock.Of<IInstanceEventRepository>(),
             Mock.Of<ITextRepository>(),

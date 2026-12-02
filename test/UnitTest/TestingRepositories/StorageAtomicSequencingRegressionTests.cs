@@ -399,20 +399,12 @@ public class StorageAtomicSequencingRegressionTests : IClassFixture<StorageAtomi
             NullLogger<ProcessDataCleanupService>.Instance
         );
         DataService dataService = CreateDataService(blobRepository);
-        Mock<IProcessAuthorizer> processAuthorizer = new();
-        processAuthorizer
-            .Setup(a =>
-                a.AuthorizeProcessNext(It.IsAny<InstanceInternal>(), It.IsAny<ProcessState>())
-            )
-            .ReturnsAuthorization(true);
-
         DefaultHttpContext httpContext = CreateHttpContext();
         return new ProcessController(
             _fixture.InstanceRepo,
             Mock.Of<IInstanceEventRepository>(),
             _fixture.InstanceMutationRepo,
             Options.Create(new GeneralSettings { Hostname = "http://localhost" }),
-            processAuthorizer.Object,
             CreateInstanceEventService().Object,
             cleanupService,
             CreateApplicationService().Object,

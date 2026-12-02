@@ -62,17 +62,12 @@ public class InstancesControllerCreationIntegrationTests : IClassFixture<Instanc
                 service.DispatchEvent(InstanceEventType.Created, It.IsAny<InstanceInternal>())
             )
             .Returns(Task.CompletedTask);
-        Mock<IProcessAuthorizer> processAuthorizer = new();
-        processAuthorizer
-            .Setup(authorizer =>
-                authorizer.AuthorizePresentationTextsUpdate(It.IsAny<InstanceInternal>())
-            )
-            .ReturnsAuthorization(true);
         DefaultHttpContext httpContext = new()
         {
             User = PrincipalUtil.GetPrincipal(3, _partyId, 3),
         };
         InstancesController controller = new(
+            _instanceFixture.InstanceRepo,
             _instanceFixture.InstanceRepo,
             partiesWithInstancesClient.Object,
             NullLogger<InstancesController>.Instance,
@@ -81,7 +76,7 @@ public class InstancesControllerCreationIntegrationTests : IClassFixture<Instanc
             Mock.Of<IRegisterService>(),
             applicationService.Object,
             Options.Create(new GeneralSettings { Hostname = "https://storage.test" }),
-            processAuthorizer.Object
+            new ScopeAuthorizerStub()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },

@@ -37,6 +37,7 @@ public sealed class TestApplicationFactory<TEntryPoint> : WebApplicationFactory<
                 );
 
                 services.AddSingleton<RequestTracker>();
+                services.AddSingleton<IStartupFilter, TestTelemetry.RequestIdStartupFilter>();
 
                 ConcurrentList<MetricSnapshot> metricsList = [];
                 services.AddSingleton(sp =>

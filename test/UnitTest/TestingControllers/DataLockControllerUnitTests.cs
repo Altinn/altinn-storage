@@ -156,7 +156,7 @@ public class DataLockControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result.Result);
+        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status404NotFound);
         instanceRepoMock.Verify(
             i => i.GetOne(instanceGuid, true, CancellationToken.None),
             Times.Once
@@ -258,7 +258,7 @@ public class DataLockControllerUnitTests
     }
 
     [Fact]
-    public async Task UnLock_returns_Forbidden_if_Instance_not_found()
+    public async Task UnLock_returns_NotFound_if_Instance_not_found()
     {
         // Arrange
         var instanceGuid = Guid.NewGuid();
@@ -285,7 +285,7 @@ public class DataLockControllerUnitTests
         );
 
         // Assert
-        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
+        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status404NotFound);
     }
 
     private static bool VerifyPropertyListInput(
@@ -337,7 +337,6 @@ public class DataLockControllerUnitTests
         Mock<IDataRepository> dataRepositoryMock = new();
         Mock<IInstanceRepository> instanceRepositoryMock = new();
         Mock<IPDP> pdpMock = new();
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
         HttpContext httpContext = new DefaultHttpContext
         {
             User = PrincipalUtil.GetPrincipal(200001, 1337),
@@ -371,9 +370,6 @@ public class DataLockControllerUnitTests
         }
 
         pdpMock.SetupPermit(authorized);
-        processAuthorizerMock
-            .Setup(a => a.AuthorizeDataElementLock(It.IsAny<InstanceInternal>()))
-            .ReturnsAuthorization(authorized);
         if (instanceFound)
         {
             instanceRepositoryMock
@@ -424,10 +420,8 @@ public class DataLockControllerUnitTests
         ControllerContext controllerContext = new() { HttpContext = httpContext };
 
         var sut = new DataLockController(
-            instanceRepositoryMock.Object,
             dataRepositoryMock.Object,
-            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext),
-            processAuthorizerMock.Object
+            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext)
         )
         {
             ControllerContext = controllerContext,
