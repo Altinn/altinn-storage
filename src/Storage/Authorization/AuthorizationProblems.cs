@@ -54,15 +54,17 @@ internal static class AuthorizationProblems
         };
 
     /// <summary>
-    /// 404: the caller is authorized, but the instance does not exist.
+    /// 404: the instance does not exist. Altinn Authorization is not asked.
     /// </summary>
-    internal static ProblemDetails NotFound(int instanceOwnerPartyId, Guid instanceGuid) =>
+    internal static ProblemDetails NotFound(int? instanceOwnerPartyId, Guid instanceGuid) =>
         new()
         {
             Status = StatusCodes.Status404NotFound,
             Type = "instance_not_found",
             Title = "Instance not found",
-            Detail = $"Unable to find any instance with id: {instanceOwnerPartyId}/{instanceGuid}.",
+            Detail = instanceOwnerPartyId is null
+                ? $"Unable to find instance {instanceGuid}"
+                : $"Unable to find any instance with id: {instanceOwnerPartyId}/{instanceGuid}.",
         };
 
     /// <summary>

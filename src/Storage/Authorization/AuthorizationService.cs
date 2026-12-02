@@ -275,12 +275,43 @@ public class AuthorizationService(
 
     /// <inheritdoc />
     public async Task<(InstanceInternal Instance, ProblemDetails Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
+        int? instanceOwnerPartyId,
         Guid instanceGuid,
         string action,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal instance, ProblemDetails problem) = await GetInstanceForOwnAuthorization(
+            instanceOwnerPartyId,
+            instanceGuid,
+            includeElements,
+            cancellationToken
+        );
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+
+        problem = await AuthorizeInstanceRequest(
+            instance,
+            action,
+            syncAdapterBypass,
+            cancellationToken
+        );
+        return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal Instance,
+        ProblemDetails Problem
+    )> GetInstanceForOwnAuthorization(
+        int? instanceOwnerPartyId,
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken
     )
     {
         InstanceInternal instance = await _instanceRepository.GetOne(
@@ -290,18 +321,24 @@ public class AuthorizationService(
         );
 
         // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        if (instance is null)
-        {
-            return (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid));
-        }
+        return instance is null
+            ? (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid))
+            : (instance, null);
+    }
 
-        ProblemDetails problem = await AuthorizeInstanceRequest(
-            instance,
-            action,
-            syncAdapterBypass,
+    /// <inheritdoc />
+    public async Task<InstanceInternal> GetInstanceForAuthInfo(
+        int instanceOwnerPartyId,
+        Guid instanceGuid,
+        CancellationToken cancellationToken
+    )
+    {
+        InstanceInternal instance = await _instanceRepository.GetOne(
+            instanceGuid,
+            false,
             cancellationToken
         );
-        return problem is null ? (instance, null) : (null, problem);
+        return instance?.InstanceOwner.PartyId == instanceOwnerPartyId.ToString() ? instance : null;
     }
 
     /// <inheritdoc />

@@ -69,7 +69,7 @@ public interface IAuthorization
     /// authorized or the instance is missing, 503 when Altinn Authorization gave no decision and a retry
     /// may succeed. With <paramref name="syncAdapterBypass"/>, the sync adapter gets null also for a missing
     /// instance, so the caller must still check that the instance exists.
-    /// <see cref="GetAuthorizedInstance"/> makes that check.
+    /// the <c>GetAuthorizedInstance</c> overloads makes that check.
     /// </returns>
     public Task<ProblemDetails?> AuthorizeInstanceRequest(
         InstanceInternal? instance,
@@ -79,11 +79,12 @@ public interface IAuthorization
     );
 
     /// <summary>
-    /// Loads the instance identified by <paramref name="instanceOwnerPartyId"/> and <paramref name="instanceGuid"/>
-    /// and authorizes the current user to perform <paramref name="action"/> on it, as
-    /// <see cref="AuthorizeInstanceRequest"/> does.
+    /// Loads the instance identified by <paramref name="instanceGuid"/> and authorizes the current user to perform
+    /// <paramref name="action"/> on it, as <see cref="AuthorizeInstanceRequest"/> does.
     /// </summary>
-    /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
+    /// <param name="instanceOwnerPartyId">
+    /// The party id of the instance owner from the route, or null for a route without it.
+    /// </param>
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="action">The action to authorize, e.g. "read", "write" or "delete".</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
@@ -99,12 +100,46 @@ public interface IAuthorization
     /// authorized, and 503 when Altinn Authorization gave no decision.
     /// </returns>
     public Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
+        int? instanceOwnerPartyId,
         Guid instanceGuid,
         string action,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Loads the instance as <see cref="GetAuthorizedInstance"/> does, without authorizing an action. It is for
+    /// endpoints whose access rules are not a single action on the instance, such as the process authorizer's
+    /// task-specific actions, the app owner's own access, or the lock token: the caller must authorize the
+    /// returned instance itself before using it.
+    /// </summary>
+    /// <param name="instanceOwnerPartyId">
+    /// The party id of the instance owner from the route, or null for a route without it.
+    /// </param>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="includeElements">Whether to load the instance's data elements.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Exactly one of <c>Instance</c> and <c>Problem</c> is set: 404 for a missing instance.</returns>
+    public Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetInstanceForOwnAuthorization(
+        int? instanceOwnerPartyId,
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Loads the instance for the process information Altinn Authorization bases its decisions on. The
+    /// caller is not authorized: the endpoint that uses this is called by Altinn Authorization itself.
+    /// </summary>
+    /// <returns>The instance, or null when it is missing or belongs to another party.</returns>
+    public Task<InstanceInternal?> GetInstanceForAuthInfo(
+        int instanceOwnerPartyId,
+        Guid instanceGuid,
+        CancellationToken cancellationToken
     );
 
     /// <summary>
@@ -150,7 +185,7 @@ public interface IAuthorization
     /// Whether the current user's token has the configured sync adapter scope as one of its scopes. The
     /// scopes are split on whitespace and compared as whole values, with case. The scope bypasses Altinn
     /// Authorization only where a caller asks for it: the <c>syncAdapterBypass</c> argument of
-    /// <see cref="AuthorizeInstanceRequest"/> and <see cref="GetAuthorizedInstance"/>, and code that checks this
+    /// <see cref="AuthorizeInstanceRequest"/> and the <c>GetAuthorizedInstance</c> overloads, and code that checks this
     /// method itself.
     /// </summary>
     /// <returns>true if the current user has the sync adapter scope.</returns>

@@ -20,14 +20,14 @@ namespace Altinn.Platform.Storage.Controllers;
 /// <remarks>
 /// Initializes a new instance of the <see cref="InstanceLockController"/> class
 /// </remarks>
-/// <param name="instanceRepository">the instance repository handler</param>
+/// <param name="authorizationService">gets the instance</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
 /// <param name="processAuthorizer">the process authorizer</param>
 /// <param name="logger">the logger</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/lock")]
 [ApiController]
 public class InstanceLockController(
-    IInstanceRepository instanceRepository,
+    IAuthorization authorizationService,
     IInstanceLockRepository instanceLockRepository,
     IProcessAuthorizer processAuthorizer,
     ILogger<InstanceLockController> logger
@@ -84,27 +84,20 @@ public class InstanceLockController(
             );
         }
 
-        InstanceInternal instance = await instanceRepository.GetOne(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-
-        if (instance is null || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
-        {
-            return Problem(
-                detail: "Instance not found.",
-                statusCode: StatusCodes.Status404NotFound
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: false,
+                cancellationToken
             );
+        if (instance is null)
+        {
+            return problem!.ToResult();
         }
 
-        if (await processAuthorizer.AuthorizeInstanceLock(instance) is { } lockProblem)
+        if (await AuthorizeAcquireLock(instance, instanceOwnerPartyId) is { } lockProblem)
         {
-            if (lockProblem.Status == StatusCodes.Status403Forbidden)
-            {
-                lockProblem.Detail = "Not authorized to acquire instance lock.";
-            }
-
             return lockProblem.ToResult();
         }
 
@@ -176,18 +169,22 @@ public class InstanceLockController(
             );
         }
 
-        InstanceInternal instance = await instanceRepository.GetOne(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-
-        if (instance is null || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
-        {
-            return Problem(
-                detail: "Instance not found.",
-                statusCode: StatusCodes.Status404NotFound
+        // The lock token authorizes the update. The instance must belong to the route's party.
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: false,
+                cancellationToken
             );
+        if (instance is null)
+        {
+            return problem!.ToResult();
+        }
+
+        if (AuthorizeRouteParty(instance, instanceOwnerPartyId) is { } partyProblem)
+        {
+            return partyProblem.ToResult();
         }
 
         var result = await instanceLockRepository.TryUpdateLockExpiration(
@@ -214,5 +211,39 @@ public class InstanceLockController(
             ),
             _ => throw new UnreachableException(),
         };
+    }
+
+    /// <summary>
+    /// The lock endpoints require the instance to belong to the route's party, whatever the mode of the
+    /// party check in <see cref="IAuthorization.GetInstanceForOwnAuthorization"/>.
+    /// An instance of another party is answered as missing.
+    /// </summary>
+    private static ProblemDetails? AuthorizeRouteParty(
+        InstanceInternal instance,
+        int instanceOwnerPartyId
+    )
+    {
+        return instance.InstanceOwner.PartyId == instanceOwnerPartyId.ToString()
+            ? null
+            : AuthorizationProblems.NotFound(instanceOwnerPartyId, instance.Id);
+    }
+
+    private async Task<ProblemDetails?> AuthorizeAcquireLock(
+        InstanceInternal instance,
+        int instanceOwnerPartyId
+    )
+    {
+        if (AuthorizeRouteParty(instance, instanceOwnerPartyId) is { } problem)
+        {
+            return problem;
+        }
+
+        ProblemDetails? lockProblem = await processAuthorizer.AuthorizeInstanceLock(instance);
+        if (lockProblem?.Status == StatusCodes.Status403Forbidden)
+        {
+            lockProblem.Detail = "Not authorized to acquire instance lock.";
+        }
+
+        return lockProblem;
     }
 }

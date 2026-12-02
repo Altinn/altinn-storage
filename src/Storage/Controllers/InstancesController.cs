@@ -40,7 +40,8 @@ namespace Altinn.Platform.Storage.Controllers;
 [ApiController]
 public class InstancesController : ControllerBase
 {
-    private readonly IInstanceRepository _instanceRepository;
+    private readonly IInstanceWriteRepository _instanceRepository;
+    private readonly IInstanceQueryRepository _instanceQueryRepository;
     private readonly IPartiesWithInstancesClient _partiesWithInstancesClient;
     private readonly ILogger _logger;
     private readonly IAuthorization _authorizationService;
@@ -55,6 +56,7 @@ public class InstancesController : ControllerBase
     /// Initializes a new instance of the <see cref="InstancesController"/> class
     /// </summary>
     /// <param name="instanceRepository">the instance repository handler</param>
+    /// <param name="instanceQueryRepository">the instance search</param>
     /// <param name="partiesWithInstancesClient">An implementation of <see cref="IPartiesWithInstancesClient"/> that can be used to send information to SBL.</param>
     /// <param name="logger">the logger</param>
     /// <param name="authorizationService">the authorization service.</param>
@@ -64,7 +66,8 @@ public class InstancesController : ControllerBase
     /// <param name="settings">the general settings.</param>
     /// <param name="processAuthorizer">the process authorizer.</param>
     public InstancesController(
-        IInstanceRepository instanceRepository,
+        IInstanceWriteRepository instanceRepository,
+        IInstanceQueryRepository instanceQueryRepository,
         IPartiesWithInstancesClient partiesWithInstancesClient,
         ILogger<InstancesController> logger,
         IAuthorization authorizationService,
@@ -76,6 +79,7 @@ public class InstancesController : ControllerBase
     )
     {
         _instanceRepository = instanceRepository;
+        _instanceQueryRepository = instanceQueryRepository;
         _partiesWithInstancesClient = partiesWithInstancesClient;
         _logger = logger;
         _storageBaseAndHost = $"{settings.Value.Hostname}/storage/api/v1/";
@@ -179,7 +183,7 @@ public class InstancesController : ControllerBase
     {
         try
         {
-            InstanceQueryResult result = await _instanceRepository.GetInstancesFromQuery(
+            InstanceQueryResult result = await _instanceQueryRepository.GetInstancesFromQuery(
                 queryParameters,
                 cancellationToken
             );
@@ -280,7 +284,16 @@ public class InstancesController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        return await GetInstanceResponseAsync(instanceGuid, cancellationToken);
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId,
+                instanceGuid,
+                AuthorizationActions.Read,
+                includeElements: true,
+                cancellationToken,
+                syncAdapterBypass: true
+            );
+        return problem is null ? GetInstanceResponse(instance) : problem.ToResult();
     }
 
     /// <summary>
@@ -308,7 +321,16 @@ public class InstancesController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        return await GetInstanceResponseAsync(instanceGuid, cancellationToken);
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId: null,
+                instanceGuid,
+                AuthorizationActions.Read,
+                includeElements: true,
+                cancellationToken,
+                syncAdapterBypass: true
+            );
+        return problem is null ? GetInstanceResponse(instance) : problem.ToResult();
     }
 
     /// <summary>
@@ -853,6 +875,10 @@ public class InstancesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [Produces("application/json")]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
     public async Task<ActionResult<Instance>> UpdateSubstatus(
         [FromRoute] int instanceOwnerPartyId,
         [FromRoute] Guid instanceGuid,
@@ -880,20 +906,19 @@ public class InstancesController : ControllerBase
             );
         }
 
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance is null)
-        {
-            return NotFound($"Unable to find instance {instanceOwnerPartyId}/{instanceGuid}.");
-        }
-
+        // Only the app owner sets the substatus.
         string org = User.GetOrg();
-        if (!instance.Org.Equals(org))
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
+        problem ??= instance.Org.Equals(org) ? null : AuthorizationProblems.Forbidden();
+        if (problem is not null)
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return problem.ToResult();
         }
 
         InstanceInternal updatedInstance;
@@ -1004,17 +1029,15 @@ public class InstancesController : ControllerBase
             return BadRequest($"Missing parameter value: presentationTexts is misformed or empty");
         }
 
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance is null)
-        {
-            return NotFound($"Unable to find instance {instanceOwnerPartyId}/{instanceGuid}.");
-        }
-
-        if (await _processAuthorizer.AuthorizePresentationTextsUpdate(instance) is { } problem)
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
+        problem ??= await _processAuthorizer.AuthorizePresentationTextsUpdate(instance);
+        if (problem is not null)
         {
             return problem.ToResult();
         }
@@ -1120,20 +1143,18 @@ public class InstancesController : ControllerBase
             return BadRequest($"Missing parameter value: dataValues is misformed or empty");
         }
 
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
+        problem ??= await _processAuthorizer.AuthorizeDataValuesUpdate(
+            instance,
+            syncAdapterBypass: true
         );
-        if (instance is null)
-        {
-            return NotFound($"Unable to find instance {instanceOwnerPartyId}/{instanceGuid}.");
-        }
-
-        if (
-            await _processAuthorizer.AuthorizeDataValuesUpdate(instance, syncAdapterBypass: true) is
-            { } problem
-        )
+        if (problem is not null)
         {
             return problem.ToResult();
         }
@@ -1494,36 +1515,10 @@ public class InstancesController : ControllerBase
     }
 
     /// <summary>
-    /// Shared implementation of the instance read endpoints: authorizes the read, then returns the
-    /// instance as seen by the caller.
+    /// Shared response of the instance read endpoints: the authorized instance as seen by the caller.
     /// </summary>
-    private async Task<ActionResult<Instance>> GetInstanceResponseAsync(
-        Guid instanceGuid,
-        CancellationToken cancellationToken
-    )
+    private ActionResult<Instance> GetInstanceResponse(InstanceInternal instance)
     {
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-
-        if (instance is null)
-        {
-            return NotFound($"Unable to find instance {instanceGuid}");
-        }
-
-        ProblemDetails problem = await _authorizationService.AuthorizeInstanceRequest(
-            instance,
-            AuthorizationActions.Read,
-            syncAdapterBypass: true,
-            cancellationToken
-        );
-        if (problem is not null)
-        {
-            return problem.ToResult();
-        }
-
         Instance mappedInstance = instance.ToApiModel();
         bool isSyncAdapter = _authorizationService.HasSyncAdapterScope();
         if (User.GetOrg() != instance.Org && !isSyncAdapter)

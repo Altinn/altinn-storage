@@ -41,7 +41,6 @@ public class DataController : ControllerBase
 
     private readonly IDataRepository _dataRepository;
     private readonly IBlobRepository _blobRepository;
-    private readonly IInstanceRepository _instanceRepository;
     private readonly IInstanceMutationRepository _instanceMutationRepository;
     private readonly IApplicationRepository _applicationRepository;
     private readonly IDataService _dataService;
@@ -56,7 +55,6 @@ public class DataController : ControllerBase
     /// </summary>
     /// <param name="dataRepository">the data repository handler</param>
     /// <param name="blobRepository">the blob repository handler</param>
-    /// <param name="instanceRepository">the instance repository</param>
     /// <param name="instanceMutationRepository">the aggregate instance mutation repository.</param>
     /// <param name="applicationRepository">the application repository</param>
     /// <param name="dataService">A data service with data element related business logic.</param>
@@ -67,7 +65,6 @@ public class DataController : ControllerBase
     public DataController(
         IDataRepository dataRepository,
         IBlobRepository blobRepository,
-        IInstanceRepository instanceRepository,
         IInstanceMutationRepository instanceMutationRepository,
         IApplicationRepository applicationRepository,
         IDataService dataService,
@@ -79,7 +76,6 @@ public class DataController : ControllerBase
     {
         _dataRepository = dataRepository;
         _blobRepository = blobRepository;
-        _instanceRepository = instanceRepository;
         _instanceMutationRepository = instanceMutationRepository;
         _applicationRepository = applicationRepository;
         _dataService = dataService;
@@ -501,26 +497,14 @@ public class DataController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal instance, ActionResult instanceError) = await GetInstanceAsync(
-            instanceGuid,
-            instanceOwnerPartyId,
-            false,
-            cancellationToken
-        );
-        if (instance is null)
-        {
-            return instanceError;
-        }
-
-        // Only the app owner reads blob versions.
-        ProblemDetails problem =
-            User.GetOrg() != instance.Org
-                ? AuthorizationProblems.Forbidden()
-                : await _authorizationService.AuthorizeInstanceRequest(
-                    instance,
-                    AuthorizationActions.Read,
-                    cancellationToken: cancellationToken
-                );
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: false,
+                cancellationToken
+            );
+        problem ??= await AuthorizeBlobVersionRead(instance, cancellationToken);
         if (problem is not null)
         {
             return problem.ToResult();
@@ -1520,27 +1504,24 @@ public class DataController : ControllerBase
             : (application, null);
     }
 
-    private async Task<(InstanceInternal Instance, ActionResult ErrorMessage)> GetInstanceAsync(
-        Guid instanceGuid,
-        int instanceOwnerPartyId,
-        bool includeDataelements,
+    /// <summary>
+    /// Only the app owner reads blob versions. The sync adapter's bypass of the PDP does not apply here.
+    /// </summary>
+    private async Task<ProblemDetails> AuthorizeBlobVersionRead(
+        InstanceInternal instance,
         CancellationToken cancellationToken
     )
     {
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            includeDataelements,
-            cancellationToken
-        );
+        if (User.GetOrg() != instance.Org)
+        {
+            return AuthorizationProblems.Forbidden();
+        }
 
-        return instance is null
-            ? (
-                null,
-                NotFound(
-                    $"Unable to find any instance with id: {instanceOwnerPartyId}/{instanceGuid}."
-                )
-            )
-            : (instance, null);
+        return await _authorizationService.AuthorizeInstanceRequest(
+            instance,
+            AuthorizationActions.Read,
+            cancellationToken: cancellationToken
+        );
     }
 
     private async Task<(

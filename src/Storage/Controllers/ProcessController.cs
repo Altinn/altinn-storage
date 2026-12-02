@@ -28,7 +28,7 @@ namespace Altinn.Platform.Storage.Controllers;
 [ApiController]
 public class ProcessController : ControllerBase
 {
-    private readonly IInstanceRepository _instanceRepository;
+    private readonly IInstanceWriteRepository _instanceRepository;
     private readonly IInstanceEventRepository _instanceEventRepository;
     private readonly IInstanceMutationRepository _instanceMutationRepository;
     private readonly string _storageBaseAndHost;
@@ -55,7 +55,7 @@ public class ProcessController : ControllerBase
     /// <param name="authorizationService">the authorization service</param>
     /// <param name="logger">the logger</param>
     public ProcessController(
-        IInstanceRepository instanceRepository,
+        IInstanceWriteRepository instanceRepository,
         IInstanceEventRepository instanceEventRepository,
         IInstanceMutationRepository instanceMutationRepository,
         IOptions<GeneralSettings> generalsettings,
@@ -124,15 +124,18 @@ public class ProcessController : ControllerBase
             return preconditionError;
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
+        // Process next is authorized below, after the version checks.
+        (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return loadProblem!.ToResult();
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -267,15 +270,18 @@ public class ProcessController : ControllerBase
             return BadRequest("Invalid instance state");
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
+        // Process next is authorized below, after the version checks.
+        (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return loadProblem!.ToResult();
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -545,12 +551,12 @@ public class ProcessController : ControllerBase
         string? message = null;
         try
         {
-            InstanceInternal? instance = await _instanceRepository.GetOne(
+            InstanceInternal? instance = await _authorizationService.GetInstanceForAuthInfo(
+                instanceOwnerPartyId,
                 instanceGuid,
-                false,
                 cancellationToken
             );
-            if (instance?.InstanceOwner.PartyId == instanceOwnerPartyId.ToString())
+            if (instance is not null)
             {
                 VersionPreconditionHelper.WriteVersionResponseHeaders(Response, instance);
                 return Ok(new AuthInfo() { Process = instance.Process, AppId = instance.AppId });
