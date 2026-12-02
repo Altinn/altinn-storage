@@ -59,7 +59,7 @@ public class AuthorizationService(
     private const string ResourceId = "r";
 
     /// <inheritdoc />
-    public async Task<List<MessageBoxInstance>> AuthorizeMesseageBoxInstances(
+    public async Task<List<MessageBoxInstance>> AuthorizeMessageBoxInstances(
         List<InstanceInternal> instances,
         bool keyAccessMode
     )

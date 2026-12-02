@@ -16,7 +16,7 @@ public interface IAuthorization
     /// <summary>
     /// Authorize instances, and returns a list of MesseageBoxInstances with information about read and write rights of each instance.
     /// </summary>
-    public Task<List<MessageBoxInstance>> AuthorizeMesseageBoxInstances(
+    public Task<List<MessageBoxInstance>> AuthorizeMessageBoxInstances(
         List<InstanceInternal> instances,
         bool keyAccessMode
     );

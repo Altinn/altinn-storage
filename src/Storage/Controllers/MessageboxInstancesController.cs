@@ -205,7 +205,7 @@ public class MessageBoxInstancesController : ControllerBase
         }
 
         List<MessageBoxInstance> authorizedInstanceList =
-            await _authorizationService.AuthorizeMesseageBoxInstances(
+            await _authorizationService.AuthorizeMessageBoxInstances(
                 [instance],
                 includeInstantiate
             );
@@ -672,7 +672,7 @@ public class MessageBoxInstancesController : ControllerBase
         }
 
         List<MessageBoxInstance> authorizedInstances =
-            await _authorizationService.AuthorizeMesseageBoxInstances(allInstances, false);
+            await _authorizationService.AuthorizeMessageBoxInstances(allInstances, false);
 
         if (authorizedInstances.Count == 0)
         {
