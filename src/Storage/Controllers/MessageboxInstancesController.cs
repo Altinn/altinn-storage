@@ -204,14 +204,20 @@ public class MessageBoxInstancesController : ControllerBase
             includeInstantiate = application?.CopyInstanceSettings?.Enabled == true;
         }
 
-        List<MessageBoxInstance> authorizedInstanceList =
+        (List<MessageBoxInstance>? authorizedInstanceList, ProblemDetails? authorizationProblem) =
             await _authorizationService.AuthorizeMessageBoxInstances(
                 [instance],
-                includeInstantiate
+                includeInstantiate,
+                unavailableWhenUndecided: true
             );
+        if (authorizedInstanceList is null)
+        {
+            return authorizationProblem!.ToResult();
+        }
+
         if (authorizedInstanceList.Count <= 0)
         {
-            return Forbid();
+            return AuthorizationProblems.Forbidden().ToResult();
         }
 
         MessageBoxInstance authorizedInstance = authorizedInstanceList[0];
@@ -236,13 +242,26 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="instanceOwnerPartyId">the instance owner id</param>
     /// <param name="instanceGuid">the instance guid</param>
     /// <returns>list of instances</returns>
-    [Authorize(Policy = AuthzConstants.POLICY_INSTANCE_READ)]
+    [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}/events")]
     public async Task<ActionResult> GetMessageBoxInstanceEvents(
         [FromRoute] int instanceOwnerPartyId,
         [FromRoute] Guid instanceGuid
     )
     {
+        (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
+            instanceOwnerPartyId,
+            instanceGuid,
+            AuthorizationActions.Read,
+            includeElements: false,
+            CancellationToken.None,
+            syncAdapterBypass: true
+        );
+        if (problem is not null)
+        {
+            return problem.ToResult();
+        }
+
         string[] eventTypes =
         {
             InstanceEventType.Created.ToString(),
@@ -284,7 +303,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="instanceGuid">instance id</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>True if the instance was restored.</returns>
-    [Authorize(Policy = AuthzConstants.POLICY_INSTANCE_DELETE)]
+    [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/undelete")]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult> Undelete(
@@ -293,17 +312,18 @@ public class MessageBoxInstancesController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        InstanceInternal? instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-
-        if (instance == null)
-        {
-            return NotFound(
-                $"Didn't find the object that should be restored with instanceId={instanceOwnerPartyId}/{instanceGuid}"
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId,
+                instanceGuid,
+                AuthorizationActions.Delete,
+                includeElements: false,
+                cancellationToken,
+                syncAdapterBypass: true
             );
+        if (instance is null)
+        {
+            return problem!.ToResult();
         }
 
         if (instance.Status.IsHardDeleted)
@@ -368,7 +388,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>true if instance was successfully deleted</returns>
     /// DELETE /instances/{instanceId}?instanceOwnerPartyId={instanceOwnerPartyId}?hard={bool}
-    [Authorize(Policy = AuthzConstants.POLICY_INSTANCE_DELETE)]
+    [Authorize]
     [HttpDelete("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult> Delete(
@@ -378,18 +398,18 @@ public class MessageBoxInstancesController : ControllerBase
         CancellationToken cancellationToken
     )
     {
-        string instanceId = $"{instanceOwnerPartyId}/{instanceGuid}";
-
-        InstanceInternal? instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-        if (instance == null)
-        {
-            return NotFound(
-                $"Didn't find the object that should be deleted with instanceId={instanceId}"
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId,
+                instanceGuid,
+                AuthorizationActions.Delete,
+                includeElements: false,
+                cancellationToken,
+                syncAdapterBypass: true
             );
+        if (instance is null)
+        {
+            return problem!.ToResult();
         }
 
         instance.Status ??= new InstanceStatus();
@@ -408,10 +428,7 @@ public class MessageBoxInstancesController : ControllerBase
 
         if (InstanceHelper.IsPreventedFromDeletion(instance.Status, appInfo))
         {
-            return StatusCode(
-                403,
-                "Instance cannot be deleted yet due to application restrictions."
-            );
+            return AuthorizationProblems.DeletionPrevented().ToResult();
         }
 
         DateTime now = DateTime.UtcNow;
@@ -671,8 +688,12 @@ public class MessageBoxInstancesController : ControllerBase
             return StatusCode(499, "Request was cancelled.");
         }
 
-        List<MessageBoxInstance> authorizedInstances =
+        (List<MessageBoxInstance>? authorizedInstances, ProblemDetails? authorizationProblem) =
             await _authorizationService.AuthorizeMessageBoxInstances(allInstances, false);
+        if (authorizedInstances is null)
+        {
+            return authorizationProblem!.ToResult();
+        }
 
         if (authorizedInstances.Count == 0)
         {
