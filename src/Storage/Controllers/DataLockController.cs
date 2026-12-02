@@ -26,23 +26,16 @@ public class DataLockController : ControllerBase
 {
     private readonly IDataRepository _dataRepository;
     private readonly IAuthorization _authorizationService;
-    private readonly IProcessAuthorizer _processAuthorizer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DataLockController"/> class
     /// </summary>
     /// <param name="dataRepository">the data repository handler</param>
     /// <param name="authorizationService">the authorization service.</param>
-    /// <param name="processAuthorizer">the process authorizer.</param>
-    public DataLockController(
-        IDataRepository dataRepository,
-        IAuthorization authorizationService,
-        IProcessAuthorizer processAuthorizer
-    )
+    public DataLockController(IDataRepository dataRepository, IAuthorization authorizationService)
     {
         _dataRepository = dataRepository;
         _authorizationService = authorizationService;
-        _processAuthorizer = processAuthorizer;
     }
 
     /// <summary>
@@ -78,7 +71,7 @@ public class DataLockController : ControllerBase
     )
     {
         (InstanceInternal? instance, ProblemDetails? problem) =
-            await _authorizationService.GetInstanceForOwnAuthorization(
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceOwnerPartyId,
                 instanceGuid,
                 includeElements: true,
@@ -87,11 +80,6 @@ public class DataLockController : ControllerBase
         if (instance is null)
         {
             return problem!.ToResult();
-        }
-
-        if (await _processAuthorizer.AuthorizeDataElementLock(instance) is { } lockProblem)
-        {
-            return lockProblem.ToResult();
         }
 
         DataElementInternal? dataElement = instance.Data.FirstOrDefault(d => d.Id == dataGuid);

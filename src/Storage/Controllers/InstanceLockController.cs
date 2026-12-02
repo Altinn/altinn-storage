@@ -23,14 +23,12 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </remarks>
 /// <param name="authorizationService">gets the instance, with the party and scope checks</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
-/// <param name="processAuthorizer">the process authorizer</param>
 /// <param name="logger">the logger</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/lock")]
 [ApiController]
 public class InstanceLockController(
     IAuthorization authorizationService,
     IInstanceLockRepository instanceLockRepository,
-    IProcessAuthorizer processAuthorizer,
     ILogger<InstanceLockController> logger
 ) : ControllerBase
 {
@@ -241,7 +239,7 @@ public class InstanceLockController(
             return problem;
         }
 
-        ProblemDetails? lockProblem = await processAuthorizer.AuthorizeInstanceLock(instance);
+        ProblemDetails? lockProblem = await authorizationService.AuthorizeCurrentTask(instance);
         if (lockProblem?.Status == StatusCodes.Status403Forbidden)
         {
             lockProblem.Detail = "Not authorized to acquire instance lock.";

@@ -39,7 +39,6 @@ namespace Altinn.Platform.Storage.Controllers;
 /// <param name="instanceEventService">An instance event service with event related business logic.</param>
 /// <param name="generalSettings">the general settings.</param>
 /// <param name="authorizationService">The authorization service</param>
-/// <param name="processAuthorizer">The process-state authorizer.</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/mutations")]
 [ApiController]
 public class InstanceMutationsController(
@@ -50,8 +49,7 @@ public class InstanceMutationsController(
     IDataService dataService,
     IInstanceEventService instanceEventService,
     IOptions<GeneralSettings> generalSettings,
-    IAuthorization authorizationService,
-    IProcessAuthorizer processAuthorizer
+    IAuthorization authorizationService
 ) : ControllerBase
 {
     private const long _requestSizeLimit = 2000 * 1024 * 1024;
@@ -438,7 +436,7 @@ public class InstanceMutationsController(
 
         if (
             mutationRequest.ProcessState?.State is { } nextProcessState
-            && await processAuthorizer.AuthorizeProcessNext(instance, nextProcessState)
+            && await authorizationService.AuthorizeProcessNext(instance, nextProcessState)
                 is { } processNextProblem
         )
         {
@@ -447,7 +445,7 @@ public class InstanceMutationsController(
 
         if (
             mutationRequest.PresentationTexts?.Count > 0
-            && await processAuthorizer.AuthorizePresentationTextsUpdate(instance)
+            && await authorizationService.AuthorizeCurrentTask(instance)
                 is { } presentationTextsProblem
         )
         {
@@ -456,7 +454,7 @@ public class InstanceMutationsController(
 
         if (
             mutationRequest.DataValues?.Count > 0
-            && await processAuthorizer.AuthorizeDataValuesUpdate(instance, syncAdapterBypass: true)
+            && await authorizationService.AuthorizeCurrentTask(instance, syncAdapterBypass: true)
                 is { } dataValuesProblem
         )
         {

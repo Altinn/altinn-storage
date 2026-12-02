@@ -52,7 +52,6 @@ public class InstancesController : ControllerBase
     private readonly GeneralSettings _generalSettings;
     private readonly IRegisterService _registerService;
     private readonly IApplicationService _applicationService;
-    private readonly IProcessAuthorizer _processAuthorizer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InstancesController"/> class
@@ -66,7 +65,6 @@ public class InstancesController : ControllerBase
     /// <param name="registerService">the instance register service.</param>
     /// <param name="applicationService">the application service.</param>
     /// <param name="settings">the general settings.</param>
-    /// <param name="processAuthorizer">the process authorizer.</param>
     /// <param name="scopeAuthorizer">checks the API scopes of instantiation and search.</param>
     public InstancesController(
         IInstanceWriteRepository instanceRepository,
@@ -78,7 +76,6 @@ public class InstancesController : ControllerBase
         IRegisterService registerService,
         IApplicationService applicationService,
         IOptions<GeneralSettings> settings,
-        IProcessAuthorizer processAuthorizer,
         IInstanceScopeAuthorizer scopeAuthorizer
     )
     {
@@ -93,7 +90,6 @@ public class InstancesController : ControllerBase
         _registerService = registerService;
         _applicationService = applicationService;
         _generalSettings = settings.Value;
-        _processAuthorizer = processAuthorizer;
     }
 
     /// <summary>
@@ -1069,13 +1065,12 @@ public class InstancesController : ControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetInstanceForOwnAuthorization(
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceOwnerPartyId,
                 instanceGuid,
                 includeElements: true,
                 cancellationToken
             );
-        problem ??= await _processAuthorizer.AuthorizePresentationTextsUpdate(instance);
         if (problem is not null)
         {
             return problem.ToResult();
@@ -1183,17 +1178,14 @@ public class InstancesController : ControllerBase
             return BadRequest($"Missing parameter value: dataValues is misformed or empty");
         }
 
-        (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetInstanceForOwnAuthorization(
+        (_, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceOwnerPartyId,
                 instanceGuid,
                 includeElements: true,
-                cancellationToken
+                cancellationToken,
+                syncAdapterBypass: true
             );
-        problem ??= await _processAuthorizer.AuthorizeDataValuesUpdate(
-            instance,
-            syncAdapterBypass: true
-        );
         if (problem is not null)
         {
             return problem.ToResult();
