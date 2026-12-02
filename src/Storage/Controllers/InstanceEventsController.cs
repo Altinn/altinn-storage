@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
@@ -67,6 +68,17 @@ public class InstanceEventsController : ControllerBase
             return BadRequest(
                 "Missing parameter values: instance event must exist and instanceId must be set"
             );
+        }
+
+        if (!IsRouteInstance(instanceEvent.InstanceId, instanceOwnerPartyId, instanceGuid))
+        {
+            return new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Type = "instance_event_instance_mismatch",
+                Title = "Instance event for another instance",
+                Detail = "The instanceId of the instance event must be the instance in the route.",
+            }.ToResult();
         }
 
         instanceEvent.Created = instanceEvent.Created?.ToUniversalTime() ?? DateTime.UtcNow;
@@ -212,4 +224,24 @@ public class InstanceEventsController : ControllerBase
 
         return Ok(instanceEventList);
     }
+
+    /// <summary>
+    /// Whether the instance id of an event, <c>{instanceOwnerPartyId}/{instanceGuid}</c> or the instance guid
+    /// alone, names the instance in the route. The event is stored for the instance the id names, while the
+    /// caller is authorized for the instance in the route.
+    /// </summary>
+    private static bool IsRouteInstance(
+        string instanceId,
+        int instanceOwnerPartyId,
+        Guid instanceGuid
+    ) =>
+        instanceId.Split('/') switch
+        {
+            [var guid] => Guid.TryParse(guid, out Guid eventGuid) && eventGuid == instanceGuid,
+            [var partyId, var guid] => partyId
+                == instanceOwnerPartyId.ToString(CultureInfo.InvariantCulture)
+                && Guid.TryParse(guid, out Guid eventGuid)
+                && eventGuid == instanceGuid,
+            _ => false,
+        };
 }
