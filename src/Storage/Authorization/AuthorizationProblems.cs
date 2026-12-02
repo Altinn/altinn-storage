@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Altinn.Authorization.ABAC.Xacml;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -38,6 +39,20 @@ internal static class AuthorizationProblems
             Status = StatusCodes.Status403Forbidden,
             Type = "instance_forbidden",
             Title = "Forbidden",
+        };
+
+    /// <summary>
+    /// 403: the token has no scope that gives the access the endpoint requires. Retrying will not help.
+    /// Decided without asking Altinn Authorization.
+    /// </summary>
+    internal static ProblemDetails InsufficientScope(ScopeAccess access) =>
+        new()
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Type = "insufficient_scope",
+            Title = "Insufficient scope",
+            Detail =
+                $"The token has no scope that gives {(access == ScopeAccess.Read ? "read" : "write")} access to this resource.",
         };
 
     /// <summary>

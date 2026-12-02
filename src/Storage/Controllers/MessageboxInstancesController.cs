@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Enums;
 using Altinn.Platform.Storage.Interface.Models;
@@ -78,6 +79,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="queryModel">Object with query-params</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>List of messagebox instances</returns>
+    [RequireScope(ApiScopeRules.SyncAdapter, ScopeAccess.Read)]
     [Authorize]
     [HttpPost("search")]
     [ProducesResponseType<List<MessageBoxInstance>>(StatusCodes.Status200OK)]
@@ -179,6 +181,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="language"> language id en, nb, nn-NO"</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>list of instances</returns>
+    [RequireScope(ApiScopeRules.SyncAdapter, ScopeAccess.Read)]
     [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
     [ProducesResponseType<MessageBoxInstance>(StatusCodes.Status200OK)]
@@ -281,6 +284,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="instanceOwnerPartyId">the instance owner id</param>
     /// <param name="instanceGuid">the instance guid</param>
     /// <returns>list of instances</returns>
+    [RequireScope(ApiScopeRules.SyncAdapter, ScopeAccess.Read)]
     [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}/events")]
     [ProducesResponseType<List<SblInstanceEvent>>(StatusCodes.Status200OK)]
@@ -351,6 +355,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="instanceGuid">instance id</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>True if the instance was restored.</returns>
+    [RequireScope(ApiScopeRules.SyncAdapter, ScopeAccess.Write)]
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/undelete")]
     [ProducesResponseType<bool>(StatusCodes.Status200OK)]
@@ -445,6 +450,7 @@ public class MessageBoxInstancesController : ControllerBase
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>true if instance was successfully deleted</returns>
     /// DELETE /instances/{instanceId}?instanceOwnerPartyId={instanceOwnerPartyId}?hard={bool}
+    [RequireScope(ApiScopeRules.SyncAdapter, ScopeAccess.Write)]
     [Authorize]
     [HttpDelete("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
     [ProducesResponseType<bool>(StatusCodes.Status200OK)]

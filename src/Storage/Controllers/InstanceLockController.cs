@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -20,7 +21,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// <remarks>
 /// Initializes a new instance of the <see cref="InstanceLockController"/> class
 /// </remarks>
-/// <param name="authorizationService">gets the instance</param>
+/// <param name="authorizationService">gets the instance, with the party and scope checks</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
 /// <param name="processAuthorizer">the process authorizer</param>
 /// <param name="logger">the logger</param>
@@ -43,6 +44,7 @@ public class InstanceLockController(
     /// <param name="request">The lock request containing expiration time.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The lock response with lock key if successful, or Conflict if lock is already held.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPost]
     [Consumes("application/json")]
@@ -130,6 +132,7 @@ public class InstanceLockController(
     /// <param name="lockTokenHeader">The lock token used for authorizing access to the lock.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>NoContent if successful.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPatch]
     [Consumes("application/json")]

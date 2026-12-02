@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
@@ -97,6 +98,7 @@ public class DataController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The metadata of the deleted data element.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpDelete("data/{dataGuid:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -278,6 +280,7 @@ public class DataController : ControllerBase
     /// <param name="dataGuid">The id of the data element to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The data file as a stream.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet("data/{dataGuid:guid}")]
     [RequestSizeLimit(RequestSizeLimit)]
@@ -477,6 +480,7 @@ public class DataController : ControllerBase
     /// <param name="blobVersionId">The blob version to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The content of the blob version.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet("data/{dataGuid:guid}/versions/{blobVersionId}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -588,6 +592,7 @@ public class DataController : ControllerBase
     /// <param name="instanceGuid">The id of the instance that the data element is associated with.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The list of data elements</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet("dataelements")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -653,6 +658,7 @@ public class DataController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The metadata of the new data element.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPost("data")]
     [DisableFormValueModelBinding]
@@ -834,6 +840,7 @@ public class DataController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The metadata of the updated data element.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("data/{dataGuid}")]
     [DisableFormValueModelBinding]
@@ -1176,6 +1183,7 @@ public class DataController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The updated data element.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("dataelements/{dataGuid}")]
     [Consumes("application/json")]
@@ -1334,6 +1342,7 @@ public class DataController : ControllerBase
     /// The outcome. Storage does not set the result when the data element does not exist, or when
     /// <see cref="FileScanStatus.BlobVersionId"/> is not the current blob version of the data element.
     /// </returns>
+    [ExcludeFromScopeCheck("Called by other platform components with a platform access token.")]
     [Authorize(Policy = AuthzConstants.POLICY_PLATFORM_FILE_SCAN)]
     [HttpPut("dataelements/{dataGuid}/filescanstatus")]
     [Consumes("application/json")]
@@ -1384,6 +1393,7 @@ public class DataController : ControllerBase
     /// element is gone from <see cref="GetFileScanTarget"/>. Keep it until that version runs in every environment, so that
     /// Storage can be released before the scanner.
     /// </remarks>
+    [ExcludeFromScopeCheck("Called by other platform components with a platform access token.")]
     [Authorize(Policy = AuthzConstants.POLICY_PLATFORM_FILE_SCAN)]
     [HttpGet("dataelementexists/{dataGuid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -1424,6 +1434,7 @@ public class DataController : ControllerBase
     /// <param name="blobVersionId">The blob version the scan request is for.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The scan state of the blob version, with the read URL when the scan is pending.</returns>
+    [ExcludeFromScopeCheck("Called by other platform components with a platform access token.")]
     [Authorize(Policy = AuthzConstants.POLICY_PLATFORM_FILE_SCAN)]
     [HttpGet("dataelements/{dataGuid:guid}/blobversions/{blobVersionId}/filescan")]
     [ProducesResponseType(StatusCodes.Status200OK)]

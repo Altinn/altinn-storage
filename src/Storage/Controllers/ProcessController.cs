@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
@@ -91,6 +92,7 @@ public class ProcessController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The updated instance</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut]
     [Consumes("application/json")]
@@ -124,7 +126,7 @@ public class ProcessController : ControllerBase
             return preconditionError;
         }
 
-        // Process next is authorized below, after the version checks.
+        // Loading checks the API scopes and the route's party. Process next is authorized below.
         (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
             await _authorizationService.GetInstanceForOwnAuthorization(
                 instanceOwnerPartyId,
@@ -230,6 +232,7 @@ public class ProcessController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns></returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("instanceandevents")]
     [Consumes("application/json")]
@@ -270,7 +273,7 @@ public class ProcessController : ControllerBase
             return BadRequest("Invalid instance state");
         }
 
-        // Process next is authorized below, after the version checks.
+        // Loading checks the API scopes and the route's party. Process next is authorized below.
         (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
             await _authorizationService.GetInstanceForOwnAuthorization(
                 instanceOwnerPartyId,
@@ -482,6 +485,7 @@ public class ProcessController : ControllerBase
     /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
     /// <param name="instanceGuid">The id of the instance whos process history to retrieve.</param>
     /// <returns>Returns a list of the process events.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [HttpGet("history")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -537,6 +541,7 @@ public class ProcessController : ControllerBase
     /// <param name="instanceGuid">The id of the instance to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>Authorization info.</returns>
+    [ExcludeFromScopeCheck("Altinn Authorization reads the process state it bases decisions on.")]
     [HttpGet("authinfo")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

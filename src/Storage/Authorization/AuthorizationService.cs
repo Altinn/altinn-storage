@@ -13,6 +13,7 @@ using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Constants;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Models;
@@ -38,6 +39,7 @@ namespace Altinn.Platform.Storage.Authorization;
 /// <param name="memoryCache">The memory cache</param>
 /// <param name="pepSettings">The settings for pep</param>
 /// <param name="instanceRepository">Repository used to load the instance an authorization decision concerns.</param>
+/// <param name="scopeAuthorizer">Checks the party in the route and the API scopes before Altinn Authorization is asked.</param>
 public class AuthorizationService(
     IPDP pdp,
     IClaimsPrincipalProvider claimsPrincipalProvider,
@@ -45,9 +47,11 @@ public class AuthorizationService(
     IOptions<GeneralSettings> settings,
     IMemoryCache memoryCache,
     IOptions<PepSettings> pepSettings,
-    IInstanceRepository instanceRepository
+    IInstanceRepository instanceRepository,
+    IInstanceScopeAuthorizer scopeAuthorizer
 ) : IAuthorization
 {
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer = scopeAuthorizer;
     private readonly IPDP _pdp = pdp;
     private readonly IInstanceRepository _instanceRepository = instanceRepository;
     private readonly IClaimsPrincipalProvider _claimsPrincipalProvider = claimsPrincipalProvider;
@@ -319,6 +323,19 @@ public class AuthorizationService(
             includeElements,
             cancellationToken
         );
+        if (instanceOwnerPartyId is { } partyId)
+        {
+            instance = _scopeAuthorizer.CheckParty(instance, partyId);
+        }
+
+        ProblemDetails problem = await _scopeAuthorizer.AuthorizeInstance(
+            instance,
+            cancellationToken
+        );
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
 
         // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
         return instance is null
@@ -1018,17 +1035,9 @@ public class AuthorizationService(
     }
 
     /// <inheritdoc />
-    public bool HasSyncAdapterScope()
-    {
-        string scope = _settings.InstanceSyncAdapterScope;
-        string contextScope = GetContextScope();
-        if (string.IsNullOrEmpty(scope) || string.IsNullOrWhiteSpace(contextScope))
-        {
-            return false;
-        }
-
-        return contextScope
-            .Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
-            .Contains(scope, StringComparer.Ordinal);
-    }
+    public bool HasSyncAdapterScope() =>
+        ApiScopeRules.HasScope(
+            _claimsPrincipalProvider.GetUser(),
+            _settings.InstanceSyncAdapterScope
+        );
 }

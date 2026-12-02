@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -52,6 +53,7 @@ public class DataLockController : ControllerBase
     /// <param name="dataGuid">The id of the data element to lock.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>DataElement that was locked</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -135,6 +137,7 @@ public class DataLockController : ControllerBase
     /// <param name="dataGuid">The id of the data element to unlock.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>DataElement that was unlocked</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpDelete]
     [ProducesResponseType(StatusCodes.Status200OK)]

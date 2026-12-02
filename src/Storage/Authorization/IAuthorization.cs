@@ -80,7 +80,15 @@ public interface IAuthorization
 
     /// <summary>
     /// Loads the instance identified by <paramref name="instanceGuid"/> and authorizes the current user to perform
-    /// <paramref name="action"/> on it, as <see cref="AuthorizeInstanceRequest"/> does.
+    /// <paramref name="action"/> on it. In order:
+    /// <list type="number">
+    /// <item>An instance of another party than <paramref name="instanceOwnerPartyId"/> is treated as missing,
+    /// when the party check is enforced.</item>
+    /// <item>The API scopes are checked against the scope level the endpoint declares with
+    /// <see cref="Scopes.InstanceScopeAccessAttribute"/>, see <see cref="Scopes.IInstanceScopeAuthorizer"/>.
+    /// A missing scope is a 403 decided without asking Altinn Authorization.</item>
+    /// <item>The action is authorized as <see cref="AuthorizeInstanceRequest"/> does.</item>
+    /// </list>
     /// </summary>
     /// <param name="instanceOwnerPartyId">
     /// The party id of the instance owner from the route, or null for a route without it.
@@ -109,10 +117,11 @@ public interface IAuthorization
     );
 
     /// <summary>
-    /// Loads the instance as <see cref="GetAuthorizedInstance"/> does, without authorizing an action. It is for
-    /// endpoints whose access rules are not a single action on the instance, such as the process authorizer's
-    /// task-specific actions, the app owner's own access, or the lock token: the caller must authorize the
-    /// returned instance itself before using it.
+    /// Loads the instance and checks the party in the route and the API scopes as
+    /// <see cref="GetAuthorizedInstance"/> does, without authorizing an action. It is for endpoints whose
+    /// access rules are not a single action on the instance, such as the process authorizer's task-specific
+    /// actions, the app owner's own access, or the lock token: the caller must authorize the returned instance
+    /// itself before using it.
     /// </summary>
     /// <param name="instanceOwnerPartyId">
     /// The party id of the instance owner from the route, or null for a route without it.
@@ -120,7 +129,10 @@ public interface IAuthorization
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Exactly one of <c>Instance</c> and <c>Problem</c> is set: 404 for a missing instance.</returns>
+    /// <returns>
+    /// Exactly one of <c>Instance</c> and <c>Problem</c> is set: 404 for a missing instance, 403 for a missing
+    /// scope.
+    /// </returns>
     public Task<(
         InstanceInternal? Instance,
         ProblemDetails? Problem

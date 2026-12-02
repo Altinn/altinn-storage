@@ -10,6 +10,7 @@ using System.Web;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Exceptions;
@@ -42,6 +43,7 @@ public class InstancesController : ControllerBase
 {
     private readonly IInstanceWriteRepository _instanceRepository;
     private readonly IInstanceQueryRepository _instanceQueryRepository;
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer;
     private readonly IPartiesWithInstancesClient _partiesWithInstancesClient;
     private readonly ILogger _logger;
     private readonly IAuthorization _authorizationService;
@@ -65,6 +67,7 @@ public class InstancesController : ControllerBase
     /// <param name="applicationService">the application service.</param>
     /// <param name="settings">the general settings.</param>
     /// <param name="processAuthorizer">the process authorizer.</param>
+    /// <param name="scopeAuthorizer">checks the API scopes of instantiation and search.</param>
     public InstancesController(
         IInstanceWriteRepository instanceRepository,
         IInstanceQueryRepository instanceQueryRepository,
@@ -75,11 +78,13 @@ public class InstancesController : ControllerBase
         IRegisterService registerService,
         IApplicationService applicationService,
         IOptions<GeneralSettings> settings,
-        IProcessAuthorizer processAuthorizer
+        IProcessAuthorizer processAuthorizer,
+        IInstanceScopeAuthorizer scopeAuthorizer
     )
     {
         _instanceRepository = instanceRepository;
         _instanceQueryRepository = instanceQueryRepository;
+        _scopeAuthorizer = scopeAuthorizer;
         _partiesWithInstancesClient = partiesWithInstancesClient;
         _logger = logger;
         _storageBaseAndHost = $"{settings.Value.Hostname}/storage/api/v1/";
@@ -98,6 +103,7 @@ public class InstancesController : ControllerBase
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>A <seealso cref="List{T}"/> contains all instances for given instance owner.</returns>
     /// <!-- GET /instances?org=tdd or GET /instances?appId=tdd/app2 -->
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -121,6 +127,14 @@ public class InstancesController : ControllerBase
             return BadRequest(
                 "Both InstanceOwner.PartyId and InstanceOwnerIdentifier cannot be present at the same time."
             );
+        }
+
+        if (
+            await _scopeAuthorizer.AuthorizeApplication(queryParameters.AppId, cancellationToken) is
+            { } scopeProblem
+        )
+        {
+            return scopeProblem.ToResult();
         }
 
         bool hasSyncAdapterScope = _authorizationService.HasSyncAdapterScope();
@@ -207,6 +221,15 @@ public class InstancesController : ControllerBase
                     throw new TimeoutException("Request was cancelled.");
                 }
 
+                // A search with an app id has had its scopes checked against that app.
+                if (string.IsNullOrEmpty(queryParameters.AppId))
+                {
+                    result.Instances = await _scopeAuthorizer.FilterByAppScopes(
+                        result.Instances,
+                        cancellationToken
+                    );
+                }
+
                 (List<InstanceInternal> authorizedInstances, ProblemDetails problem) =
                     await _authorizationService.AuthorizeInstances(result.Instances);
                 if (problem is not null)
@@ -265,6 +288,7 @@ public class InstancesController : ControllerBase
     /// <param name="instanceGuid">The id of the instance to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The information about the specific instance.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -303,6 +327,7 @@ public class InstancesController : ControllerBase
     /// <param name="instanceGuid">The id of the instance to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The information about the specific instance.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpGet("{instanceGuid:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -341,6 +366,7 @@ public class InstancesController : ControllerBase
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The stored instance.</returns>
     /// <!-- POST /instances?appId={appId} -->
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPost]
     [Consumes("application/json")]
@@ -381,6 +407,14 @@ public class InstancesController : ControllerBase
                 404 => NotFound(appInfoError.ErrorMessage),
                 _ => StatusCode(appInfoError.ErrorCode, appInfoError.ErrorMessage),
             };
+        }
+
+        if (
+            await _scopeAuthorizer.AuthorizeApplication(appInfo.Id, cancellationToken) is
+            { } scopeProblem
+        )
+        {
+            return scopeProblem.ToResult();
         }
 
         // Checking that user is authorized to instantiate.
@@ -512,6 +546,7 @@ public class InstancesController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>Information from the deleted instance.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpDelete("{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -660,6 +695,7 @@ public class InstancesController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>Returns a list of the process events.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPost("{instanceOwnerPartyId:int}/{instanceGuid:guid}/complete")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -779,6 +815,7 @@ public class InstancesController : ControllerBase
     /// <param name="status">The updated read status.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>Returns the updated instance.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/readstatus")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -868,6 +905,7 @@ public class InstancesController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>Returns the updated instance.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/substatus")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -990,6 +1028,7 @@ public class InstancesController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The instance that was updated with an updated collection of presentation texts.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/presentationtexts")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -1104,6 +1143,7 @@ public class InstancesController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The instance that was updated with an updated collection of data values.</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("{instanceOwnerPartyId:int}/{instanceGuid:guid}/datavalues")]
     [ProducesResponseType(StatusCodes.Status200OK)]
