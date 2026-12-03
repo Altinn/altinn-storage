@@ -51,6 +51,11 @@ public static class MemoryCachePrefixes
     public const string UserDelegationKey = "user-delegation-key-";
 
     /// <summary>
+    /// The rows of <c>storage.storageaccounts</c>.
+    /// </summary>
+    public const string StorageAccounts = "storage-accounts";
+
+    /// <summary>
     /// Compiled XSLT for A2 print views, followed by the print view id.
     /// </summary>
     public const string A2PrintXslt = "xslt:";

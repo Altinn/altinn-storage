@@ -33,7 +33,7 @@ public sealed class StorageAccountResolver(
     ILogger<StorageAccountResolver> logger
 ) : IStorageAccountResolver
 {
-    private const string _cacheKey = "storage-accounts";
+    private const string _cacheKey = MemoryCachePrefixes.StorageAccounts;
 
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
