@@ -836,24 +836,6 @@ public class PgInstanceMutationRepositoryTests
         Assert.Contains("processing", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void ReplaySnapshotVersionDrift_ReturnsVersionMismatchWithActualSnapshotVersions()
-    {
-        InstanceInternal instance = InstanceInternalTestFactory.Create(
-            new Instance(),
-            [],
-            InternalId: 123L,
-            versions: new StorageVersions(14, 10)
-        );
-
-        InstanceVersionMismatchException exception =
-            Assert.Throws<InstanceVersionMismatchException>(() =>
-                PgInstanceMutationRepository.EnsureReplaySnapshotMatchesAdmission(instance, 13, 9)
-            );
-        Assert.Equal(14, exception.CurrentInstanceVersion);
-        Assert.Equal(10, exception.CurrentProcessStateVersion);
-    }
-
     [Theory]
     [InlineData("idempotency_key_not_found")]
     [InlineData("instance_already_advanced")]

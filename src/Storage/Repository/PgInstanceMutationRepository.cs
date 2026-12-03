@@ -39,8 +39,12 @@ public sealed class PgInstanceMutationRepository(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private const string _tryReplayAdmissionSql =
-        "select * from storage.tryreplayinstancemutation_v2($1, $2, $3, $4, $5)";
+    private const string _readIdempotencyRecordSql = """
+        select instance, previous_instance_version, produced_instance_version,
+               created_data_element_ids, caller_result
+        from storage.instance_mutation_idempotency
+        where idempotency_key = $1
+        """;
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
     private const string _deleteIdempotencyRecordsCreatedBeforeSql =
         "select storage.deleteinstancemutationidempotency($1, $2)";
@@ -52,73 +56,48 @@ public sealed class PgInstanceMutationRepository(
 
     /// <inheritdoc/>
     public async Task<InstanceMutationApplyResult> TryReplayAdmission(
-        Guid instanceGuid,
+        InstanceInternal snapshot,
         int expectedInstanceVersion,
-        int currentInstanceVersion,
-        int currentProcessStateVersion,
         Guid idempotencyKey,
         CancellationToken cancellationToken = default
     )
     {
-        IReadOnlyList<string> createdDataElementIds;
-        string callerResult;
-
-        await using NpgsqlConnection connection = await dataSource.OpenConnectionAsync(
-            cancellationToken
-        );
-        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(
-            cancellationToken
-        );
-
-        await using (NpgsqlCommand cmd = new(_tryReplayAdmissionSql, connection, transaction))
+        IdempotencyRecord record = await ReadIdempotencyRecord(idempotencyKey, cancellationToken);
+        if (record is null)
         {
-            cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, idempotencyKey);
-            cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
-            cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, expectedInstanceVersion);
-            cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, currentInstanceVersion);
-            cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, currentProcessStateVersion);
-
-            try
-            {
-                await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(
-                    cancellationToken
-                );
-                if (!await reader.ReadAsync(cancellationToken))
-                {
-                    throw new UnreachableException("Replay admission function returned no result.");
-                }
-
-                createdDataElementIds = ReadTextArray(reader, "createddataelementids");
-                callerResult = ReadNullableText(reader, "callerresult");
-            }
-            catch (PostgresException exception)
-                when (exception.SqlState == _applyMutationErrorSqlState)
-            {
-                throw CreateApplyMutationException(instanceGuid, exception);
-            }
+            return null;
         }
 
-        InstanceInternal instance = await ReadInstanceForReplay(
-            connection,
-            transaction,
-            instanceGuid,
-            cancellationToken
+        if (record.InstanceGuid != snapshot.Id)
+        {
+            throw CreateIdempotencyKeyInstanceMismatchException();
+        }
+
+        InstanceInternal instance = snapshot;
+        if (snapshot.Versions.InstanceVersion < record.ProducedInstanceVersion)
+        {
+            // The mutation under the key was committed after the snapshot was read.
+            instance = await ReadInstanceForReplay(snapshot.Id, cancellationToken)
+                ?? throw CreateInstanceNotFoundException(snapshot.Id);
+        }
+
+        if (
+            record.PreviousInstanceVersion != expectedInstanceVersion
+            || instance.Versions.InstanceVersion != record.ProducedInstanceVersion
         )
-            ?? throw new UnreachableException(
-                "Replay admission succeeded but follow-up instance read returned no result."
+        {
+            throw new InstanceVersionMismatchException(
+                instance.Versions.InstanceVersion,
+                instance.Versions.ProcessStateVersion
             );
+        }
 
-        // Replay admission has already proved that this is the produced version for the original
-        // mutation. The snapshot may therefore legitimately be hard-deleted by that mutation.
-        EnsureReplaySnapshotMatchesAdmission(
+        return new InstanceMutationApplyResult(
+            true,
+            record.CreatedDataElementIds,
             instance,
-            currentInstanceVersion,
-            currentProcessStateVersion
+            record.CallerResult
         );
-
-        await transaction.CommitAsync(cancellationToken);
-
-        return new InstanceMutationApplyResult(true, createdDataElementIds, instance, callerResult);
     }
 
     /// <inheritdoc/>
@@ -676,14 +655,35 @@ public sealed class PgInstanceMutationRepository(
         );
     }
 
-    private static async Task<InstanceInternal> ReadInstanceForReplay(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+    private async Task<IdempotencyRecord> ReadIdempotencyRecord(
+        Guid idempotencyKey,
+        CancellationToken cancellationToken
+    )
+    {
+        await using NpgsqlCommand cmd = dataSource.CreateCommand(_readIdempotencyRecordSql);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, idempotencyKey);
+
+        await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new IdempotencyRecord(
+            reader.GetGuid(reader.GetOrdinal("instance")),
+            reader.GetInt32(reader.GetOrdinal("previous_instance_version")),
+            reader.GetInt32(reader.GetOrdinal("produced_instance_version")),
+            ReadTextArray(reader, "created_data_element_ids"),
+            ReadNullableText(reader, "caller_result")
+        );
+    }
+
+    private async Task<InstanceInternal> ReadInstanceForReplay(
         Guid instanceGuid,
         CancellationToken cancellationToken
     )
     {
-        await using NpgsqlCommand cmd = new(_readInstanceSql, connection, transaction);
+        await using NpgsqlCommand cmd = dataSource.CreateCommand(_readInstanceSql);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
 
         await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -706,24 +706,6 @@ public sealed class PgInstanceMutationRepository(
         return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
     }
 
-    internal static void EnsureReplaySnapshotMatchesAdmission(
-        InstanceInternal instance,
-        int admittedInstanceVersion,
-        int admittedProcessStateVersion
-    )
-    {
-        if (
-            instance.Versions.InstanceVersion != admittedInstanceVersion
-            || instance.Versions.ProcessStateVersion != admittedProcessStateVersion
-        )
-        {
-            throw new InstanceVersionMismatchException(
-                instance.Versions.InstanceVersion,
-                instance.Versions.ProcessStateVersion
-            );
-        }
-    }
-
     internal static Exception CreateApplyMutationException(
         Guid instanceGuid,
         PostgresException exception
@@ -732,9 +714,7 @@ public sealed class PgInstanceMutationRepository(
         ApplyMutationError error = ParseApplyMutationError(exception);
         return error.Code switch
         {
-            "instance_not_found" => new InstanceNotFoundException(
-                $"Instance {instanceGuid} was not found."
-            ),
+            "instance_not_found" => CreateInstanceNotFoundException(instanceGuid),
             "instance_version_mismatch" => new InstanceVersionMismatchException(
                 RequireCurrentInstanceVersion(error, exception),
                 RequireCurrentProcessStateVersion(error, exception)
@@ -751,10 +731,7 @@ public sealed class PgInstanceMutationRepository(
             "process_status_conflict" => new ProcessStatusConflictException(
                 RequireCurrentProcessStatus(error, exception)
             ),
-            "idempotency_key_instance_mismatch" => new RepositoryException(
-                "Idempotency key was already used for another instance.",
-                HttpStatusCode.Conflict
-            ),
+            "idempotency_key_instance_mismatch" => CreateIdempotencyKeyInstanceMismatchException(),
             "data_element_not_found" => new DataElementNotFoundException(
                 error.DataElementId is null
                     ? "Data element was not found."
@@ -784,6 +761,12 @@ public sealed class PgInstanceMutationRepository(
             ),
         };
     }
+
+    private static RepositoryException CreateInstanceNotFoundException(Guid instanceGuid) =>
+        new InstanceNotFoundException($"Instance {instanceGuid} was not found.");
+
+    private static RepositoryException CreateIdempotencyKeyInstanceMismatchException() =>
+        new("Idempotency key was already used for another instance.", HttpStatusCode.Conflict);
 
     private static RepositoryException CreateInstanceHardDeletedException(Guid instanceGuid) =>
         new InstanceNotFoundException(
@@ -933,6 +916,14 @@ public sealed class PgInstanceMutationRepository(
         int? CurrentProcessStateVersion,
         string CurrentProcessStatus,
         string DataElementId
+    );
+
+    private sealed record IdempotencyRecord(
+        Guid InstanceGuid,
+        int PreviousInstanceVersion,
+        int ProducedInstanceVersion,
+        IReadOnlyList<string> CreatedDataElementIds,
+        string CallerResult
     );
 
     private static void BuildDataElementUpdatePayload(
