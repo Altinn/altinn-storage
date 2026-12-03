@@ -44,6 +44,7 @@ BEGIN
     -- storage.raiseinstancemutationerror:
     --   instance_not_found              the instance row is gone
     --   idempotent replay               a mutation already committed under this key returns its original result instead of applying again
+    --   instance_hard_deleted           the instance was hard-deleted while a workflow held it
     --   instance_version_mismatch       caller-supplied fences, checked before any other
     --   process_state_version_mismatch  state the instance is in
     --   process_status_conflict         unfenced callers only: a non-idle process takes no writes
@@ -83,8 +84,15 @@ BEGIN
         ELSE _currentinstanceversion
     END;
 
+    -- A hard delete of an instance that a workflow holds raises the process state version
+    -- too, so that a write the workflow fenced on the version it last saw is refused.
     _newprocessstateversion := CASE
         WHEN NULLIF(_instanceupdate -> 'process', 'null'::JSONB) IS NOT NULL
+            OR (
+                _currentprocessstatus <> 'idle'
+                AND COALESCE((_instanceupdate -> 'status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+                AND NOT COALESCE((_composedinstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+            )
             THEN _currentprocessstateversion + 1
         ELSE _currentprocessstateversion
     END;
@@ -116,6 +124,18 @@ BEGIN
                 FROM storage.readinstance_v2(_instanceguid) r;
             RETURN;
         END IF;
+    END IF;
+
+    -- A hard-deleted instance whose process is idle still takes writes, so that an app that
+    -- hard-deletes on process end can record what follows. One that is not idle was given
+    -- up while a workflow held it, and that workflow must not go on writing to it.
+    IF _currentprocessstatus <> 'idle'
+        AND COALESCE((_composedinstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+    THEN
+        CALL storage.raiseinstancemutationerror(
+            'instance_hard_deleted',
+            _currentinstanceversion,
+            _currentprocessstateversion);
     END IF;
 
     IF _expectedinstanceversion IS NOT NULL

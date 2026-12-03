@@ -2775,6 +2775,125 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
     }
 
+    [Fact]
+    public async Task AggregateMutation_DeleteInstanceHeldByWorkflow_AppliesFencedDelete()
+    {
+        // Arrange
+        Guid instanceGuid = _instance.Id;
+        await SetStoredProcessStatus(instanceGuid, ProcessStatus.Processing);
+        int previousInstanceVersion = await ReadInstanceVersion(instanceGuid);
+        int previousProcessStateVersion = await ReadProcessStateVersion(instanceGuid);
+        DateTime deletedAt = new(
+            (DateTime.UtcNow.Ticks / TimeSpan.TicksPerMicrosecond) * TimeSpan.TicksPerMicrosecond,
+            DateTimeKind.Utc
+        );
+        InstanceMutationCommit mutation = CreateDeleteInstanceMutation(
+            deletedAt,
+            previousInstanceVersion,
+            Guid.NewGuid()
+        ) with
+        {
+            ExpectedProcessStateVersion = previousProcessStateVersion,
+        };
+
+        // Act
+        InstanceMutationApplyResult result = await dataElementFixture.InstanceMutationRepo.Apply(
+            instanceGuid,
+            _instanceInternalId,
+            mutation
+        );
+        InstanceInternal updatedInternal = await dataElementFixture.InstanceRepo.GetOne(
+            instanceGuid,
+            false,
+            CancellationToken.None
+        );
+
+        // Assert
+        Assert.False(result.Replayed);
+        Assert.True(updatedInternal.Status.IsHardDeleted);
+        Assert.Equal(deletedAt, updatedInternal.Status.HardDeleted);
+        Assert.Equal(previousInstanceVersion + 1, result.Instance.Versions.InstanceVersion);
+        Assert.Equal(previousProcessStateVersion + 1, result.Instance.Versions.ProcessStateVersion);
+        Assert.Equal(
+            1,
+            await CountInstanceEvents(instanceGuid, InstanceEventType.Deleted.ToString())
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AggregateMutation_WorkflowWriteAfterItsInstanceWasDeleted_ReturnsNotFound(
+        bool fencedOnTheVersionsAfterTheDelete
+    )
+    {
+        // Arrange
+        Guid instanceGuid = _instance.Id;
+        await SetStoredProcessStatus(instanceGuid, ProcessStatus.Processing);
+        int instanceVersionTheWorkflowSaw = await ReadInstanceVersion(instanceGuid);
+        int processStateVersionTheWorkflowSaw = await ReadProcessStateVersion(instanceGuid);
+        await dataElementFixture.InstanceMutationRepo.Apply(
+            instanceGuid,
+            _instanceInternalId,
+            CreateDeleteInstanceMutation(
+                DateTime.UtcNow,
+                instanceVersionTheWorkflowSaw,
+                Guid.NewGuid()
+            ) with
+            {
+                ExpectedProcessStateVersion = processStateVersionTheWorkflowSaw,
+            }
+        );
+        int instanceVersionAfterTheDelete = await ReadInstanceVersion(instanceGuid);
+        int processStateVersionAfterTheDelete = await ReadProcessStateVersion(instanceGuid);
+        InstanceMutationCommit workflowWrite = new(
+            [],
+            [],
+            [],
+            new InstanceInternal
+            {
+                Id = _instance.Id,
+                Process = new ProcessState
+                {
+                    CurrentTask = new ProcessElementInfo { ElementId = "Task_2" },
+                    Status = ProcessStatus.Processing,
+                },
+            },
+            [nameof(InstanceInternal.Process)],
+            ExpectedInstanceVersion: fencedOnTheVersionsAfterTheDelete
+                ? instanceVersionAfterTheDelete
+                : null,
+            ExpectedProcessStateVersion: fencedOnTheVersionsAfterTheDelete
+                ? processStateVersionAfterTheDelete
+                : processStateVersionTheWorkflowSaw,
+            []
+        );
+
+        // Act
+        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
+            dataElementFixture.InstanceMutationRepo.Apply(
+                instanceGuid,
+                _instanceInternalId,
+                workflowWrite
+            )
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCodeSuggestion);
+        Assert.Equal(processStateVersionTheWorkflowSaw + 1, processStateVersionAfterTheDelete);
+        Assert.Equal(
+            processStateVersionAfterTheDelete,
+            await ReadProcessStateVersion(instanceGuid)
+        );
+        InstanceInternal stored = await dataElementFixture.InstanceRepo.GetOne(
+            instanceGuid,
+            false,
+            CancellationToken.None
+        );
+        Assert.True(stored.Status.IsHardDeleted);
+        Assert.NotEqual("Task_2", stored.Process?.CurrentTask?.ElementId);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
