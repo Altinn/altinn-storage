@@ -739,6 +739,7 @@ public class InstanceMutationsControllerUnitTests
                     It.IsAny<string>(),
                     It.IsAny<string>(),
                     It.IsAny<int?>(),
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 ),
             Times.Never
@@ -746,10 +747,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );
@@ -784,6 +784,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -813,13 +814,12 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         allocatedBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
@@ -973,6 +973,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -985,6 +986,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -1023,26 +1025,24 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         createdBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         updatedBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
@@ -1095,6 +1095,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -1129,13 +1130,12 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         allocatedBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
@@ -1755,7 +1755,7 @@ public class InstanceMutationsControllerUnitTests
                 service.CleanupDeletedDataElementBlobs(
                     It.IsAny<InstanceInternal>(),
                     It.IsAny<DataElementInternal>(),
-                    It.IsAny<int?>(),
+                    It.IsAny<int>(),
                     It.IsAny<CancellationToken>()
                 ),
             Times.Never
@@ -3232,6 +3232,7 @@ public class InstanceMutationsControllerUnitTests
                     It.IsAny<string>(),
                     It.IsAny<string>(),
                     It.IsAny<int?>(),
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 ),
             Times.Never
@@ -3239,10 +3240,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );
@@ -4161,6 +4161,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -4216,13 +4217,12 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         allocatedBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
@@ -4291,6 +4291,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -4298,13 +4299,12 @@ public class InstanceMutationsControllerUnitTests
         fixture
             .BlobRepository.Setup(repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         allocatedBlobVersionId
-                    ),
-                    7
+                    )
                 )
             )
             .Callback(() => deleteBlobOrder = ++order)
@@ -4398,6 +4398,7 @@ public class InstanceMutationsControllerUnitTests
                     _appId,
                     _org,
                     7,
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -4405,7 +4406,11 @@ public class InstanceMutationsControllerUnitTests
             .ReturnsAsync(secondBlobVersionId);
         fixture
             .BlobRepository.SetupSequence(repository =>
-                repository.WriteBlob(_org, It.IsAny<Stream>(), It.IsAny<string>(), 7)
+                repository.WriteBlob(
+                    TestStorageAccounts.PatternDefault(_org),
+                    It.IsAny<Stream>(),
+                    It.IsAny<string>()
+                )
             )
             .ReturnsAsync((42L, DateTimeOffset.UtcNow))
             .ThrowsAsync(new InvalidOperationException("second blob write failed"));
@@ -4417,26 +4422,20 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
-                    DataElementHelper.GetVersionedBlobPath(
-                        _appId,
-                        instanceGuid,
-                        firstBlobVersionId
-                    ),
-                    7
+                    TestStorageAccounts.PatternDefault(_org),
+                    DataElementHelper.GetVersionedBlobPath(_appId, instanceGuid, firstBlobVersionId)
                 ),
             Times.Once
         );
         fixture.BlobRepository.Verify(
             repository =>
                 repository.DeleteBlob(
-                    _org,
+                    TestStorageAccounts.PatternDefault(_org),
                     DataElementHelper.GetVersionedBlobPath(
                         _appId,
                         instanceGuid,
                         secondBlobVersionId
-                    ),
-                    7
+                    )
                 ),
             Times.Once
         );
@@ -4502,10 +4501,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );
@@ -4545,10 +4543,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );
@@ -4622,16 +4619,14 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Once
         );
         fixture.BlobRepository.Verify(
-            repository =>
-                repository.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
+            repository => repository.DeleteBlob(It.IsAny<StorageAccount>(), It.IsAny<string>()),
             Times.Once
         );
     }
@@ -4679,16 +4674,14 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Once
         );
         fixture.BlobRepository.Verify(
-            repository =>
-                repository.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
+            repository => repository.DeleteBlob(It.IsAny<StorageAccount>(), It.IsAny<string>()),
             Times.Once
         );
     }
@@ -4732,10 +4725,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );
@@ -4772,8 +4764,7 @@ public class InstanceMutationsControllerUnitTests
             Assert.IsType<UnprocessableEntityObjectResult>(result.Result);
         Assert.Equal("Could not process attached file", unprocessable.Value);
         fixture.BlobRepository.Verify(
-            repository =>
-                repository.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
+            repository => repository.DeleteBlob(It.IsAny<StorageAccount>(), It.IsAny<string>()),
             Times.Once
         );
         fixture.DataRepository.Verify(
@@ -4933,10 +4924,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Exactly(2)
         );
@@ -5039,7 +5029,7 @@ public class InstanceMutationsControllerUnitTests
                 service.DeleteLegacyDataElementBlob(
                     It.IsAny<InstanceInternal>(),
                     It.IsAny<DataElementInternal>(),
-                    It.IsAny<int?>()
+                    It.IsAny<int>()
                 )
             )
             .Callback(() => postCommitBlobCleanupRan = true)
@@ -5243,7 +5233,7 @@ public class InstanceMutationsControllerUnitTests
                 service.DeleteLegacyDataElementBlob(
                     It.IsAny<InstanceInternal>(),
                     It.IsAny<DataElementInternal>(),
-                    It.IsAny<int?>()
+                    It.IsAny<int>()
                 ),
             Times.Never
         );
@@ -5545,6 +5535,7 @@ public class InstanceMutationsControllerUnitTests
                     It.IsAny<string>(),
                     It.IsAny<string>(),
                     It.IsAny<int?>(),
+                    It.IsAny<short?>(),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -5561,14 +5552,13 @@ public class InstanceMutationsControllerUnitTests
         blobRepositoryMock
             .Setup(repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 )
             )
-            .Returns<string, Stream, string, int?>(
-                (org, stream, path, accountNumber) =>
+            .Returns<StorageAccount, Stream, string>(
+                (account, stream, path) =>
                 {
                     using MemoryStream memoryStream = new();
                     stream.CopyTo(memoryStream);
@@ -5578,7 +5568,7 @@ public class InstanceMutationsControllerUnitTests
             );
         blobRepositoryMock
             .Setup(repository =>
-                repository.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>())
+                repository.DeleteBlob(It.IsAny<StorageAccount>(), It.IsAny<string>())
             )
             .ReturnsAsync(true);
         dataServiceMock
@@ -5598,7 +5588,7 @@ public class InstanceMutationsControllerUnitTests
                 service.DeleteLegacyDataElementBlob(
                     It.IsAny<InstanceInternal>(),
                     It.IsAny<DataElementInternal>(),
-                    It.IsAny<int?>()
+                    It.IsAny<int>()
                 )
             )
             .Returns(Task.CompletedTask);
@@ -5657,7 +5647,8 @@ public class InstanceMutationsControllerUnitTests
             instanceEventServiceMock.Object,
             Options.Create(new GeneralSettings { Hostname = "https://altinn.no/" }),
             AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext),
-            processAuthorizerMock.Object
+            processAuthorizerMock.Object,
+            new PatternDefaultStorageAccountResolver()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -5788,10 +5779,9 @@ public class InstanceMutationsControllerUnitTests
         fixture.BlobRepository.Verify(
             repository =>
                 repository.WriteBlob(
-                    It.IsAny<string>(),
+                    It.IsAny<StorageAccount>(),
                     It.IsAny<Stream>(),
-                    It.IsAny<string>(),
-                    It.IsAny<int?>()
+                    It.IsAny<string>()
                 ),
             Times.Never
         );

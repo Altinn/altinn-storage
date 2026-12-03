@@ -41,7 +41,7 @@ public static class MemoryCachePrefixes
     public const string AzureCredentials = "creds";
 
     /// <summary>
-    /// Blob container clients, followed by <c>org-storageAccountNumber</c>.
+    /// Blob container clients, followed by the container URI.
     /// </summary>
     public const string BlobContainerClient = "blob-";
 
@@ -49,6 +49,11 @@ public static class MemoryCachePrefixes
     /// User delegation keys for blob storage, followed by the service URI.
     /// </summary>
     public const string UserDelegationKey = "user-delegation-key-";
+
+    /// <summary>
+    /// The rows of <c>storage.storageaccounts</c>.
+    /// </summary>
+    public const string StorageAccounts = "storage-accounts";
 
     /// <summary>
     /// Compiled XSLT for A2 print views, followed by the print view id.
