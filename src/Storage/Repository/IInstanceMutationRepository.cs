@@ -14,7 +14,8 @@ public interface IInstanceMutationRepository
 {
     /// <summary>
     /// Admits a replay when an idempotent aggregate mutation has already been committed.
-    /// Returns the replayed result with an instance snapshot, or throws when replay cannot be admitted.
+    /// Returns the replayed result with an instance snapshot, null when no mutation is committed under
+    /// the key, or throws when replay cannot be admitted.
     /// </summary>
     Task<InstanceMutationApplyResult> TryReplayAdmission(
         Guid instanceGuid,

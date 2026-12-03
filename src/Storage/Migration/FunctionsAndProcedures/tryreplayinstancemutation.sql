@@ -1,11 +1,12 @@
-CREATE OR REPLACE FUNCTION storage.tryreplayinstancemutation_v2(
+CREATE OR REPLACE FUNCTION storage.tryreplayinstancemutation_v3(
     IN _idempotencykey UUID,
     IN _instanceguid UUID,
     IN _previousinstanceversion INT,
     IN _currentinstanceversion INT,
-    IN _currentprocessstateversion INT,
-    OUT createddataelementids TEXT[],
-    OUT callerresult TEXT)
+    IN _currentprocessstateversion INT)
+    RETURNS TABLE (
+        createddataelementids TEXT[],
+        callerresult TEXT)
     LANGUAGE plpgsql
 AS $BODY$
 DECLARE
@@ -30,10 +31,7 @@ BEGIN
 
     IF NOT FOUND
     THEN
-        CALL storage.raiseinstancemutationerror(
-            'idempotency_key_not_found',
-            _currentinstanceversion,
-            _currentprocessstateversion);
+        RETURN;
     END IF;
 
     IF _storedinstanceguid IS DISTINCT FROM _instanceguid
@@ -59,5 +57,7 @@ BEGIN
             _currentinstanceversion,
             _currentprocessstateversion);
     END IF;
+
+    RETURN NEXT;
 END;
 $BODY$;

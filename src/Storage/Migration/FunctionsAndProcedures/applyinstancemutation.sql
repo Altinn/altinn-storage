@@ -109,12 +109,21 @@ BEGIN
         THEN
             SELECT replay.createddataelementids, replay.callerresult
             INTO _replaycreateddataelementids, _replaycallerresult
-            FROM storage.tryreplayinstancemutation_v2(
+            FROM storage.tryreplayinstancemutation_v3(
                 _idempotencykey,
                 _instanceguid,
                 _expectedinstanceversion,
                 _currentinstanceversion,
                 _currentprocessstateversion) replay;
+
+            -- The idempotency cleanup can delete the record after the insert conflicted with it.
+            IF NOT FOUND
+            THEN
+                CALL storage.raiseinstancemutationerror(
+                    'idempotency_key_not_found',
+                    _currentinstanceversion,
+                    _currentprocessstateversion);
+            END IF;
 
             RETURN QUERY
                 SELECT true, _replaycreateddataelementids, _replaycallerresult, r.id, r.instance, r.instanceversion, r.processstateversion, r.element, r.currentblobversion

@@ -1626,7 +1626,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional idempotency key. Requires an expected instance version, and is required with a caller result.",
+            "description": "Optional idempotency key. Requires an expected instance version, and is required with a caller result. A request with no operations under a key commits nothing. It gets the answer a retry of the mutation committed under the key would get: the replay, or 412 once the instance has moved past it. When no mutation is committed under the key and the instance is at the expected version, it gets 204.",
             "schema": {
               "type": "string"
             }
@@ -1642,6 +1642,9 @@
                 }
               }
             }
+          },
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Bad Request",

@@ -40,7 +40,7 @@ public sealed class PgInstanceMutationRepository(
     };
 
     private const string _tryReplayAdmissionSql =
-        "select * from storage.tryreplayinstancemutation_v2($1, $2, $3, $4, $5)";
+        "select * from storage.tryreplayinstancemutation_v3($1, $2, $3, $4, $5)";
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
     private const string _deleteIdempotencyRecordsCreatedBeforeSql =
         "select storage.deleteinstancemutationidempotency($1, $2)";
@@ -85,7 +85,7 @@ public sealed class PgInstanceMutationRepository(
                 );
                 if (!await reader.ReadAsync(cancellationToken))
                 {
-                    throw new UnreachableException("Replay admission function returned no result.");
+                    return null;
                 }
 
                 createdDataElementIds = ReadTextArray(reader, "createddataelementids");
