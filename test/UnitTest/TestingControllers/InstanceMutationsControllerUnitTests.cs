@@ -2639,6 +2639,141 @@ public class InstanceMutationsControllerUnitTests
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
+    [Theory]
+    [InlineData(null, "111111111", false)]
+    [InlineData("12345", "12345", true)]
+    public async Task CommitMutation_FromTheApp_RecordsWhomItActsForAndReadStatus(
+        string performedBy,
+        string expectedChangedBy,
+        bool expectedIsRead
+    )
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        Guid dataElementId = Guid.NewGuid();
+        InstanceMutationCommit capturedMutation = null;
+        DataElement existingDataElement = new()
+        {
+            Id = dataElementId.ToString(),
+            InstanceGuid = instanceGuid.ToString(),
+            DataType = _dataType,
+            LastChangedBy = "previous-user",
+        };
+        string performedByJson = performedBy is null ? "null" : $"\"{performedBy}\"";
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            CreateAggregateInstanceInternal(instanceGuid, [existingDataElement.FromApiModel(null)]),
+            CreateAggregateApplication(),
+            $$"""
+            {
+              "performedBy": {{performedByJson}},
+              "createDataElements": [
+                {
+                  "dataType": "{{_dataType}}",
+                  "contentPartName": "created"
+                }
+              ],
+              "updateDataElements": [
+                {
+                  "dataElementId": "{{dataElementId}}",
+                  "contentPartName": "updated"
+                }
+              ]
+            }
+            """,
+            CreateFormFile("created"),
+            CreateFormFile("updated")
+        );
+        fixture.HttpContext.User = CreateOrgPrincipal(_org);
+        SetupDataElementEvents(fixture);
+        SetupCapturingMutationRepository(fixture, instanceGuid, mutation =>
+            capturedMutation = mutation
+        );
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(expectedChangedBy, capturedMutation.LastChangedBy);
+        Assert.Equal(expectedChangedBy, capturedMutation.InstanceUpdates.LastChangedBy);
+        DataElementInternal created = Assert.Single(capturedMutation.CreateDataElements);
+        Assert.Equal(expectedChangedBy, created.CreatedBy);
+        Assert.Equal(expectedIsRead, created.IsRead);
+        InstanceMutationDataElementUpdate updated = Assert.Single(
+            capturedMutation.UpdateDataElements
+        );
+        Assert.Equal(!expectedIsRead, updated.Properties.ContainsKey("/isRead"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other-org")]
+    public async Task CommitMutation_PerformedByFromAUserOrAnotherOrg_ReturnsForbid(
+        string callerOrg
+    )
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            CreateAggregateInstanceInternal(instanceGuid, []),
+            CreateAggregateApplication(),
+            """
+            {
+              "performedBy": "12345",
+              "dataValues": { "key": "value" }
+            }
+            """
+        );
+        if (callerOrg is not null)
+        {
+            fixture.HttpContext.User = CreateOrgPrincipal(callerOrg);
+        }
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ttd")]
+    [InlineData("12345678901")]
+    public async Task CommitMutation_PerformedByNotAUserIdOrOrgNumber_ReturnsBadRequest(
+        string performedBy
+    )
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            CreateAggregateInstanceInternal(instanceGuid, []),
+            CreateAggregateApplication(),
+            $$"""
+            {
+              "performedBy": "{{performedBy}}",
+              "dataValues": { "key": "value" }
+            }
+            """
+        );
+        fixture.HttpContext.User = CreateOrgPrincipal(_org);
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        ObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status400BadRequest, badRequest.StatusCode);
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
     [Fact]
     public async Task CommitMutation_CreateDataElement_IncludesCreatedEventInAggregateMutation()
     {
@@ -5809,6 +5944,23 @@ public class InstanceMutationsControllerUnitTests
             InstanceOwnerPartyId = instance.InstanceOwner.PartyId,
             ProcessInfo = instance.Process,
         };
+
+    private static void SetupDataElementEvents(AggregateMutationFixture fixture) =>
+        fixture
+            .InstanceEventService.Setup(service =>
+                service.BuildInstanceEvent(
+                    It.IsAny<InstanceEventType>(),
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<DataElementInternal>()
+                )
+            )
+            .Returns(
+                (
+                    InstanceEventType eventType,
+                    InstanceInternal instance,
+                    DataElementInternal dataElement
+                ) => BuildDataElementEvent(eventType, instance, dataElement)
+            );
 
     private static ClaimsPrincipal CreateOrgPrincipal(string org) =>
         new(
