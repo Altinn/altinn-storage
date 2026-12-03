@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <DockerComposeProjectPath>..\docker-compose.dcproj</DockerComposeProjectPath>
     <UserSecretsId>8c2ac76a-d8b4-498d-867a-0ac18639f275</UserSecretsId>
@@ -23,8 +23,6 @@
     <PackageReference Include="Azure.Storage.Queues" Version="12.28.2" />
     <PackageReference Include="JWTCookieAuthentication" Version="4.0.4" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
-    <!-- PDFsharp 6.2.x depends on System.Security.Cryptography.Pkcs 8.0.1, which has known vulnerabilities -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
     <PackageReference Include="Swashbuckle.AspNetCore.Newtonsoft" Version="10.3.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
