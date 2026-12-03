@@ -83,6 +83,15 @@ public class InstanceMutationRequest
     /// </summary>
     [JsonProperty(PropertyName = "callerResult")]
     public string CallerResult { get; set; }
+
+    /// <summary>
+    /// Optional user id or organisation number, in the format of <c>lastChangedBy</c>, of the party the caller
+    /// acts for. Storage records it instead of the caller as the creator and last changer of what the mutation
+    /// writes, and treats what it writes as written by that party. Only the instance's own organisation can set
+    /// it, so that its app can record the user whose work a background step carries on.
+    /// </summary>
+    [JsonProperty(PropertyName = "performedBy")]
+    public string PerformedBy { get; set; }
 }
 
 /// <summary>
