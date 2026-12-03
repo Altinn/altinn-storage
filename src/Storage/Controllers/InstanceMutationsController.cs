@@ -166,6 +166,11 @@ public class InstanceMutationsController(
             return BadRequest("The mutation request must contain at least one operation.");
         }
 
+        if (mutationRequest.PerformedBy is { } performedBy && !IsUserIdOrOrgNumber(performedBy))
+        {
+            return BadRequest("performedBy must be a user id or an organisation number.");
+        }
+
         BadRequestObjectResult deleteInstanceRequestError = ValidateDeleteInstanceRequest(
             mutationRequest,
             preconditions,
@@ -430,6 +435,15 @@ public class InstanceMutationsController(
 
         // Only the instance's own org may set the substatus
         if (mutationRequest.Substatus is not null && User.GetOrg() != instance.Org)
+        {
+            return AuthorizationProblems.Forbidden().ToResult();
+        }
+
+        // Only the app may say whom it acts for: it already writes the events that name the user
+        if (
+            mutationRequest.PerformedBy is not null
+            && !authorizationService.IsCalledByApp(instance)
+        )
         {
             return AuthorizationProblems.Forbidden().ToResult();
         }
@@ -800,6 +814,9 @@ public class InstanceMutationsController(
         return null;
     }
 
+    private static bool IsUserIdOrOrgNumber(string value) =>
+        value.Length is > 0 and <= 10 && value.All(char.IsAsciiDigit);
+
     private static bool TryFindDuplicateDataElementId(
         IEnumerable<Guid> dataElementIds,
         out Guid duplicateDataElementId
@@ -852,7 +869,8 @@ public class InstanceMutationsController(
 
         InstanceStatus instanceStatus = null;
         DateTime lastChanged = DateTime.UtcNow;
-        string lastChangedBy = User.GetUserOrOrgNo();
+        string lastChangedBy = mutationRequest.PerformedBy ?? User.GetUserOrOrgNo();
+        bool changedByOrg = mutationRequest.PerformedBy is null && User.GetOrg() == instance.Org;
         if (mutationRequest.DeleteInstance is not null)
         {
             instanceStatus = BuildHardDeleteStatus(instance.Status, lastChanged);
@@ -947,6 +965,7 @@ public class InstanceMutationsController(
             instanceUpdateProperties,
             lastChanged,
             lastChangedBy,
+            changedByOrg,
             instanceEvents
         );
     }
@@ -1046,6 +1065,7 @@ public class InstanceMutationsController(
         InstanceInternal instance,
         DateTime lastChanged,
         string lastChangedBy,
+        bool changedByOrg,
         PreparedMutationWorkBuilder work
     )
     {
@@ -1080,7 +1100,7 @@ public class InstanceMutationsController(
                     ? FileScanResult.Pending
                     : FileScanResult.NotApplicable,
                 Locked = create.Locked ?? false,
-                IsRead = User.GetOrg() != instance.Org,
+                IsRead = !changedByOrg,
                 References = CreateGeneratedFromTaskReferences(create.GeneratedFromTask),
                 Metadata = create.Metadata,
                 UserDefinedMetadata = create.UserDefinedMetadata,
@@ -1205,8 +1225,8 @@ public class InstanceMutationsController(
 
     private void BuildUpdatedDataElements(
         ValidatedMutationPlan plan,
-        InstanceInternal instance,
         IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
+        bool changedByOrg,
         PreparedMutationWorkBuilder work
     )
     {
@@ -1214,7 +1234,7 @@ public class InstanceMutationsController(
         {
             if (plannedUpdate.HasContentUpdate)
             {
-                BuildUpdatedContent(plannedUpdate, stagedByPartName, instance, work);
+                BuildUpdatedContent(plannedUpdate, stagedByPartName, changedByOrg, work);
             }
 
             work.AddUpdatedDataElement(
@@ -1232,7 +1252,7 @@ public class InstanceMutationsController(
     private void BuildUpdatedContent(
         PlannedUpdateDataElement plannedUpdate,
         IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
-        InstanceInternal instance,
+        bool changedByOrg,
         PreparedMutationWorkBuilder work
     )
     {
@@ -1257,7 +1277,7 @@ public class InstanceMutationsController(
             ? FileScanResult.Pending
             : FileScanResult.NotApplicable;
 
-        if (User.GetOrg() == instance.Org)
+        if (changedByOrg)
         {
             propertyList["/isRead"] = false;
         }
@@ -1334,9 +1354,10 @@ public class InstanceMutationsController(
             instance,
             mutationUpdates.LastChanged,
             mutationUpdates.LastChangedBy,
+            mutationUpdates.ChangedByOrg,
             work
         );
-        BuildUpdatedDataElements(plan, instance, stagedByPartName, work);
+        BuildUpdatedDataElements(plan, stagedByPartName, mutationUpdates.ChangedByOrg, work);
 
         foreach (PlannedDeleteDataElement plannedDelete in plan.DeleteDataElements)
         {
@@ -2172,6 +2193,7 @@ public class InstanceMutationsController(
         List<string> InstanceUpdateProperties,
         DateTime LastChanged,
         string LastChangedBy,
+        bool ChangedByOrg,
         List<InstanceEvent> InstanceEvents
     );
 
