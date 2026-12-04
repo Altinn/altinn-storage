@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Clients;
@@ -897,6 +898,27 @@ public class DataControllerUnitTests
             Times.Never
         );
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
+    }
+
+    [Fact]
+    public async Task GetBlobVersion_PassesCancellationTokenToPdp()
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        BlobVersionReadFixture fixture = CreateBlobVersionReadFixture(instanceGuid);
+        using CancellationTokenSource cancellation = new();
+
+        await fixture.Sut.GetBlobVersion(
+            12345,
+            instanceGuid,
+            Guid.NewGuid(),
+            BlobVersionId.Encode(Guid.CreateVersion7()),
+            cancellation.Token
+        );
+
+        fixture.Pdp.Verify(
+            pdp => pdp.GetDecisionForRequest(It.IsAny<XacmlJsonRequestRoot>(), cancellation.Token),
+            Times.Once
+        );
     }
 
     [Fact]
@@ -3713,7 +3735,6 @@ public class DataControllerUnitTests
         var sut = new DataController(
             dataRepositoryMock.Object,
             blobRepositoryMock.Object,
-            instanceRepositoryMock.Object,
             instanceMutationRepositoryMock.Object,
             applicationRepositoryMock.Object,
             dataServiceMock.Object,
@@ -3793,7 +3814,6 @@ public class DataControllerUnitTests
         DataController sut = new(
             dataRepository.Object,
             blobRepository.Object,
-            instanceRepository.Object,
             Mock.Of<IInstanceMutationRepository>(),
             applicationRepository.Object,
             Mock.Of<IDataService>(),
@@ -3896,7 +3916,6 @@ public class DataControllerUnitTests
         DataController sut = new(
             dataRepositoryMock.Object,
             blobRepositoryMock.Object,
-            instanceRepositoryMock.Object,
             mutationRepositoryMock.Object,
             applicationRepositoryMock.Object,
             dataServiceMock.Object,

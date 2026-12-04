@@ -13,8 +13,10 @@ using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Constants;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
+using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
 using Altinn.Platform.Storage.Repository;
 using Microsoft.AspNetCore.Http;
@@ -38,6 +40,7 @@ namespace Altinn.Platform.Storage.Authorization;
 /// <param name="memoryCache">The memory cache</param>
 /// <param name="pepSettings">The settings for pep</param>
 /// <param name="instanceRepository">Repository used to load the instance an authorization decision concerns.</param>
+/// <param name="scopeAuthorizer">Checks the party in the route and the API scopes before Altinn Authorization is asked.</param>
 public class AuthorizationService(
     IPDP pdp,
     IClaimsPrincipalProvider claimsPrincipalProvider,
@@ -45,9 +48,11 @@ public class AuthorizationService(
     IOptions<GeneralSettings> settings,
     IMemoryCache memoryCache,
     IOptions<PepSettings> pepSettings,
-    IInstanceRepository instanceRepository
+    IInstanceRepository instanceRepository,
+    IInstanceScopeAuthorizer scopeAuthorizer
 ) : IAuthorization
 {
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer = scopeAuthorizer;
     private readonly IPDP _pdp = pdp;
     private readonly IInstanceRepository _instanceRepository = instanceRepository;
     private readonly IClaimsPrincipalProvider _claimsPrincipalProvider = claimsPrincipalProvider;
@@ -275,7 +280,7 @@ public class AuthorizationService(
 
     /// <inheritdoc />
     public async Task<(InstanceInternal Instance, ProblemDetails Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
+        int? instanceOwnerPartyId,
         Guid instanceGuid,
         string action,
         bool includeElements,
@@ -283,25 +288,216 @@ public class AuthorizationService(
         bool syncAdapterBypass = false
     )
     {
-        InstanceInternal instance = await _instanceRepository.GetOne(
+        (InstanceInternal instance, ProblemDetails problem) = await GetInstanceForOwnAuthorization(
+            instanceOwnerPartyId,
             instanceGuid,
             includeElements,
             cancellationToken
         );
-
-        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        if (instance is null)
+        if (problem is not null)
         {
-            return (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid));
+            return (null, problem);
         }
 
-        ProblemDetails problem = await AuthorizeInstanceRequest(
+        problem = await AuthorizeInstanceRequest(
             instance,
             action,
             syncAdapterBypass,
             cancellationToken
         );
         return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal Instance,
+        ProblemDetails Problem
+    )> GetInstanceForOwnAuthorization(
+        int? instanceOwnerPartyId,
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken
+    )
+    {
+        InstanceInternal instance = await _instanceRepository.GetOne(
+            instanceGuid,
+            includeElements,
+            cancellationToken
+        );
+        if (instanceOwnerPartyId is { } partyId)
+        {
+            instance = _scopeAuthorizer.CheckParty(instance, partyId);
+        }
+
+        ProblemDetails problem = await _scopeAuthorizer.AuthorizeInstance(
+            instance,
+            cancellationToken
+        );
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+
+        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
+        return instance is null
+            ? (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid))
+            : (instance, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal Instance,
+        ProblemDetails Problem
+    )> GetAuthorizedInstanceForCurrentTask(
+        int? instanceOwnerPartyId,
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal instance, ProblemDetails problem) = await GetInstanceForOwnAuthorization(
+            instanceOwnerPartyId,
+            instanceGuid,
+            includeElements,
+            cancellationToken
+        );
+        problem ??= await AuthorizeCurrentTask(instance, syncAdapterBypass);
+        return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails> AuthorizeCurrentTask(
+        InstanceInternal instance,
+        bool syncAdapterBypass = false
+    )
+    {
+        if ((syncAdapterBypass && HasSyncAdapterScope()) || IsCalledByApp(instance))
+        {
+            return null;
+        }
+
+        string taskId = instance.Process?.CurrentTask?.ElementId;
+        List<string> actions = instance.Process?.CurrentTask is null
+            ? [AuthorizationActions.Write]
+            : GetActionsThatAllowProcessNextForTaskType(
+                instance.Process.CurrentTask.AltinnTaskType
+            );
+
+        // The flow type is not known before process next, so "reject" for an abandon flow is allowed too.
+        actions.Add(AuthorizationActions.Reject);
+
+        return await AuthorizeAnyTaskAction(instance, actions, taskId);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails> AuthorizeProcessNext(
+        InstanceInternal instance,
+        ProcessState nextProcessState
+    )
+    {
+        ArgumentNullException.ThrowIfNull(nextProcessState);
+
+        if (IsCalledByApp(instance))
+        {
+            return null;
+        }
+
+        if (instance.Process?.CurrentTask is null)
+        {
+            return AuthorizationProblems.Forbidden();
+        }
+
+        string taskId = instance.Process.CurrentTask.ElementId;
+        string altinnTaskType = instance.Process.CurrentTask.AltinnTaskType;
+
+        if (nextProcessState.CurrentTask?.FlowType == "AbandonCurrentMoveToNext")
+        {
+            return await AuthorizeInstanceAction(instance, AuthorizationActions.Reject, taskId);
+        }
+
+        if (
+            nextProcessState.CurrentTask?.FlowType is not null
+            && nextProcessState.CurrentTask.FlowType != "CompleteCurrentMoveToNext"
+        )
+        {
+            altinnTaskType = nextProcessState.CurrentTask.AltinnTaskType;
+            taskId = nextProcessState.CurrentTask.ElementId;
+        }
+
+        return await AuthorizeAnyTaskAction(
+            instance,
+            GetActionsThatAllowProcessNextForTaskType(altinnTaskType),
+            taskId
+        );
+    }
+
+    /// <summary>
+    /// The actions that let a user complete a task of the given Altinn task type with process next.
+    /// </summary>
+    /// <param name="taskType">The Altinn task type, e.g. "data" or "signing".</param>
+    /// <returns>The actions, any one of which is enough.</returns>
+    public static List<string> GetActionsThatAllowProcessNextForTaskType(string taskType)
+    {
+        return taskType switch
+        {
+            null => [],
+            "data" or "feedback" or "pdf" or "eFormidling" or "fiksArkiv" or "subformPdf" =>
+            [
+                AuthorizationActions.Write,
+            ],
+            "payment" => ["pay", AuthorizationActions.Write],
+            "confirmation" => ["confirm"],
+            "signing" => [AuthorizationActions.Sign, AuthorizationActions.Write],
+            _ => [taskType],
+        };
+    }
+
+    /// <summary>
+    /// Asks for each action on the task in turn until one is permitted. 503 when none is permitted and Altinn
+    /// Authorization gave no decision for one of them, otherwise 403.
+    /// </summary>
+    private async Task<ProblemDetails> AuthorizeAnyTaskAction(
+        InstanceInternal instance,
+        List<string> actions,
+        string taskId
+    )
+    {
+        ProblemDetails problem = AuthorizationProblems.Forbidden();
+        foreach (string action in actions)
+        {
+            ProblemDetails actionProblem = await AuthorizeInstanceAction(instance, action, taskId);
+            if (actionProblem is null)
+            {
+                return null;
+            }
+
+            if (actionProblem.Status == StatusCodes.Status503ServiceUnavailable)
+            {
+                problem = actionProblem;
+            }
+        }
+
+        return problem;
+    }
+
+    /// <inheritdoc />
+    public bool IsCalledByApp(InstanceInternal instance) =>
+        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+
+    /// <inheritdoc />
+    public async Task<InstanceInternal> GetInstanceForAuthInfo(
+        int instanceOwnerPartyId,
+        Guid instanceGuid,
+        CancellationToken cancellationToken
+    )
+    {
+        InstanceInternal instance = await _instanceRepository.GetOne(
+            instanceGuid,
+            false,
+            cancellationToken
+        );
+        return instance?.InstanceOwner.PartyId == instanceOwnerPartyId.ToString() ? instance : null;
     }
 
     /// <inheritdoc />
@@ -981,21 +1177,9 @@ public class AuthorizationService(
     }
 
     /// <inheritdoc />
-    public bool HasSyncAdapterScope()
-    {
-        string scope = _settings.InstanceSyncAdapterScope;
-        string contextScope = GetContextScope();
-        if (string.IsNullOrEmpty(scope) || string.IsNullOrWhiteSpace(contextScope))
-        {
-            return false;
-        }
-
-        return contextScope
-            .Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
-            .Contains(scope, StringComparer.Ordinal);
-    }
-
-    /// <inheritdoc />
-    public bool IsCalledByApp(InstanceInternal instance) =>
-        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+    public bool HasSyncAdapterScope() =>
+        ApiScopeRules.HasScope(
+            _claimsPrincipalProvider.GetUser(),
+            _settings.InstanceSyncAdapterScope
+        );
 }

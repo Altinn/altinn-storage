@@ -3,14 +3,14 @@
     Status: 404 Not Found,
     Content: {
       Headers: {
-        Content-Length: 193,
+        Content-Length: 230,
         Content-Type: application/problem+json; charset=utf-8
       },
       Value: {
-        type: https://tools.ietf.org/html/rfc9110#section-15.5.5,
-        title: Not Found,
+        type: instance_not_found,
+        title: Instance not found,
         status: 404,
-        detail: Instance not found.,
+        detail: Unable to find any instance with id: 1337/347560b0-e9ea-4ffa-94ab-cf26b4546f03.,
         traceId: {Scrubbed}
       }
     }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
@@ -28,11 +29,10 @@ namespace Altinn.Platform.Storage.Controllers;
 [ApiController]
 public class ProcessController : ControllerBase
 {
-    private readonly IInstanceRepository _instanceRepository;
+    private readonly IInstanceWriteRepository _instanceRepository;
     private readonly IInstanceEventRepository _instanceEventRepository;
     private readonly IInstanceMutationRepository _instanceMutationRepository;
     private readonly string _storageBaseAndHost;
-    private readonly IProcessAuthorizer _processAuthorizer;
     private readonly IInstanceEventService _instanceEventService;
     private readonly IProcessDataCleanupService _processDataCleanupService;
     private readonly IApplicationService _applicationService;
@@ -47,7 +47,6 @@ public class ProcessController : ControllerBase
     /// <param name="instanceEventRepository">the instance event repository service</param>
     /// <param name="instanceMutationRepository">the aggregate instance mutation repository</param>
     /// <param name="generalsettings">the general settings</param>
-    /// <param name="processAuthorizer">the process authorizer</param>
     /// <param name="instanceEventService">the instance event service</param>
     /// <param name="processDataCleanupService">the process data cleanup service</param>
     /// <param name="applicationService">the application service</param>
@@ -55,11 +54,10 @@ public class ProcessController : ControllerBase
     /// <param name="authorizationService">the authorization service</param>
     /// <param name="logger">the logger</param>
     public ProcessController(
-        IInstanceRepository instanceRepository,
+        IInstanceWriteRepository instanceRepository,
         IInstanceEventRepository instanceEventRepository,
         IInstanceMutationRepository instanceMutationRepository,
         IOptions<GeneralSettings> generalsettings,
-        IProcessAuthorizer processAuthorizer,
         IInstanceEventService instanceEventService,
         IProcessDataCleanupService processDataCleanupService,
         IApplicationService applicationService,
@@ -72,7 +70,6 @@ public class ProcessController : ControllerBase
         _instanceEventRepository = instanceEventRepository;
         _instanceMutationRepository = instanceMutationRepository;
         _storageBaseAndHost = $"{generalsettings.Value.Hostname}/storage/api/v1/";
-        _processAuthorizer = processAuthorizer;
         _instanceEventService = instanceEventService;
         _processDataCleanupService = processDataCleanupService;
         _applicationService = applicationService;
@@ -91,6 +88,7 @@ public class ProcessController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns>The updated instance</returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut]
     [Consumes("application/json")]
@@ -124,15 +122,18 @@ public class ProcessController : ControllerBase
             return preconditionError;
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
+        // Loading checks the API scopes and the route's party. Process next is authorized below.
+        (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return loadProblem!.ToResult();
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -165,7 +166,7 @@ public class ProcessController : ControllerBase
         }
 
         if (
-            await _processAuthorizer.AuthorizeProcessNext(existingInstance, processState) is
+            await _authorizationService.AuthorizeProcessNext(existingInstance, processState) is
             { } processNextProblem
         )
         {
@@ -227,6 +228,7 @@ public class ProcessController : ControllerBase
     /// <param name="ifInstanceVersionMatch">Optional expected aggregate instance version.</param>
     /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
     /// <returns></returns>
+    [InstanceScopeAccess(ScopeAccess.Write)]
     [Authorize]
     [HttpPut("instanceandevents")]
     [Consumes("application/json")]
@@ -267,15 +269,18 @@ public class ProcessController : ControllerBase
             return BadRequest("Invalid instance state");
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
+        // Loading checks the API scopes and the route's party. Process next is authorized below.
+        (InstanceInternal? existingInstance, ProblemDetails? loadProblem) =
+            await _authorizationService.GetInstanceForOwnAuthorization(
+                instanceOwnerPartyId,
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return loadProblem!.ToResult();
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -346,7 +351,7 @@ public class ProcessController : ControllerBase
         ProcessState processState = processStateUpdate.State;
 
         if (
-            await _processAuthorizer.AuthorizeProcessNext(existingInstance, processState) is
+            await _authorizationService.AuthorizeProcessNext(existingInstance, processState) is
             { } processNextProblem
         )
         {
@@ -476,6 +481,7 @@ public class ProcessController : ControllerBase
     /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
     /// <param name="instanceGuid">The id of the instance whos process history to retrieve.</param>
     /// <returns>Returns a list of the process events.</returns>
+    [InstanceScopeAccess(ScopeAccess.Read)]
     [HttpGet("history")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -531,6 +537,7 @@ public class ProcessController : ControllerBase
     /// <param name="instanceGuid">The id of the instance to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>Authorization info.</returns>
+    [ExcludeFromScopeCheck("Altinn Authorization reads the process state it bases decisions on.")]
     [HttpGet("authinfo")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -545,12 +552,12 @@ public class ProcessController : ControllerBase
         string? message = null;
         try
         {
-            InstanceInternal? instance = await _instanceRepository.GetOne(
+            InstanceInternal? instance = await _authorizationService.GetInstanceForAuthInfo(
+                instanceOwnerPartyId,
                 instanceGuid,
-                false,
                 cancellationToken
             );
-            if (instance?.InstanceOwner.PartyId == instanceOwnerPartyId.ToString())
+            if (instance is not null)
             {
                 VersionPreconditionHelper.WriteVersionResponseHeaders(Response, instance);
                 return Ok(new AuthInfo() { Process = instance.Process, AppId = instance.AppId });

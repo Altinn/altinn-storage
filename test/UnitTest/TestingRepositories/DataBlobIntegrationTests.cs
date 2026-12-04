@@ -279,8 +279,7 @@ public class DataBlobIntegrationTests
             dataService,
             eventService.Object,
             settings,
-            authorization,
-            Mock.Of<IProcessAuthorizer>()
+            authorization
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -288,7 +287,6 @@ public class DataBlobIntegrationTests
         DataController dataController = new(
             _dataElementFixture.DataRepo,
             _blobFixture.Repository,
-            _dataElementFixture.InstanceRepo,
             _dataElementFixture.InstanceMutationRepo,
             applicationRepository.Object,
             dataService,

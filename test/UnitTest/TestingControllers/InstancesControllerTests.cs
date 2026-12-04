@@ -125,11 +125,11 @@ public class InstancesControllerTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("", 1L)]
-    [InlineData(PrincipalUtil.AltinnPortalUserScope, null)]
-    [InlineData("altinn:instances.read", null)]
-    [InlineData("something", 1L)]
-    public async Task Get_One_Ok(string scope, long? invalidScopeRequests)
+    [InlineData("", "missing_builtin")]
+    [InlineData(PrincipalUtil.AltinnPortalUserScope, "ok")]
+    [InlineData("altinn:instances.read", "ok")]
+    [InlineData("something", "missing_builtin")]
+    public async Task Get_One_Ok(string scope, string expectedScopeCheck)
     {
         // Arrange
         int instanceOwnerPartyId = 1337;
@@ -149,15 +149,15 @@ public class InstancesControllerTests : IAsyncLifetime
         string responseContent = await response.Content.ReadAsStringAsync();
         Instance instance = JsonConvert.DeserializeObject<Instance>(responseContent);
         Assert.Equal("1337", instance.InstanceOwner.PartyId);
-        await _testTelemetry.AssertRequestsWithInvalidScopesCountAsync(invalidScopeRequests);
+        await _testTelemetry.AssertScopeCheckAsync(response, expectedScopeCheck, "read");
     }
 
     [Theory]
-    [InlineData("", 1L)]
-    [InlineData(PrincipalUtil.AltinnPortalUserScope, null)]
-    [InlineData("altinn:instances.read", null)]
-    [InlineData("something", 1L)]
-    public async Task GetByGuid_One_Ok(string scope, long? invalidScopeRequests)
+    [InlineData("", "missing_builtin")]
+    [InlineData(PrincipalUtil.AltinnPortalUserScope, "ok")]
+    [InlineData("altinn:instances.read", "ok")]
+    [InlineData("something", "missing_builtin")]
+    public async Task GetByGuid_One_Ok(string scope, string expectedScopeCheck)
     {
         // Arrange
         string instanceGuid = "46133fb5-a9f2-45d4-90b1-f6d93ad40713";
@@ -176,7 +176,7 @@ public class InstancesControllerTests : IAsyncLifetime
         string responseContent = await response.Content.ReadAsStringAsync();
         Instance instance = JsonConvert.DeserializeObject<Instance>(responseContent);
         Assert.Equal("1337/46133fb5-a9f2-45d4-90b1-f6d93ad40713", instance.Id);
-        await _testTelemetry.AssertRequestsWithInvalidScopesCountAsync(invalidScopeRequests);
+        await _testTelemetry.AssertScopeCheckAsync(response, expectedScopeCheck, "read");
     }
 
     [Fact]
@@ -270,6 +270,73 @@ public class InstancesControllerTests : IAsyncLifetime
         string responseContent = await response.Content.ReadAsStringAsync();
         Instance instance = JsonConvert.DeserializeObject<Instance>(responseContent);
         Assert.Equal("1337", instance.InstanceOwner.PartyId);
+    }
+
+    [Theory]
+    [InlineData("altinn:storage/instances.syncadapterX")]
+    [InlineData("ALTINN:STORAGE/INSTANCES.SYNCADAPTER")]
+    public async Task Get_One_ScopeOnlyContainingSyncAdapterScope_HidesHardDeletedDataElements(
+        string scope
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.Parse("377efa97-80ee-4cc6-8d48-09de12cc273d");
+        Guid visibleDataId = Guid.NewGuid();
+        InstanceInternal instance = new()
+        {
+            Id = instanceGuid,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "tdd/endring-av-navn",
+            Org = "tdd",
+            Process = new ProcessState
+            {
+                CurrentTask = new ProcessElementInfo
+                {
+                    ElementId = "Task_1",
+                    AltinnTaskType = "data",
+                },
+            },
+            Status = new InstanceStatus(),
+            Versions = new StorageVersions(1, 1),
+            Data =
+            [
+                new DataElementInternal
+                {
+                    Id = visibleDataId,
+                    InstanceGuid = instanceGuid,
+                    DataType = "default",
+                },
+                new DataElementInternal
+                {
+                    Id = Guid.NewGuid(),
+                    InstanceGuid = instanceGuid,
+                    DataType = "default",
+                    DeleteStatus = new DeleteStatus
+                    {
+                        IsHardDeleted = true,
+                        HardDeleted = new DateTime(2026, 7, 11, 12, 0, 0, DateTimeKind.Utc),
+                    },
+                },
+            ],
+        };
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+
+        HttpClient client = GetTestClient(repository);
+        string token = PrincipalUtil.GetToken(3, 1337, 3, scopes: [scope]);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"{BasePath}/1337/{instanceGuid}");
+
+        // Assert
+        string responseContent = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, responseContent);
+        Instance result = JsonConvert.DeserializeObject<Instance>(responseContent);
+        DataElement data = Assert.Single(result.Data);
+        Assert.Equal(visibleDataId.ToString(), data.Id);
     }
 
     [Fact]
@@ -582,11 +649,11 @@ public class InstancesControllerTests : IAsyncLifetime
     /// Expected: Returns status forbidden.
     /// </summary>
     [Theory]
-    [InlineData("", 1L)]
-    [InlineData(PrincipalUtil.AltinnPortalUserScope, null)]
-    [InlineData("altinn:instances.write", null)]
-    [InlineData("something", 1L)]
-    public async Task Post_Ok(string scope, long? invalidScopeRequests)
+    [InlineData("", "missing_builtin")]
+    [InlineData(PrincipalUtil.AltinnPortalUserScope, "ok")]
+    [InlineData("altinn:instances.write", "ok")]
+    [InlineData("something", "missing_builtin")]
+    public async Task Post_Ok(string scope, string expectedScopeCheck)
     {
         // Arrange
         string appId = "tdd/endring-av-navn";
@@ -613,13 +680,13 @@ public class InstancesControllerTests : IAsyncLifetime
         string json = await response.Content.ReadAsStringAsync();
         Instance createdInstance = JsonConvert.DeserializeObject<Instance>(json);
         Assert.NotNull(createdInstance);
-        await _testTelemetry.AssertRequestsWithInvalidScopesCountAsync(invalidScopeRequests);
+        await _testTelemetry.AssertScopeCheckAsync(response, expectedScopeCheck, "write");
     }
 
     [Theory]
-    [InlineData("", 1L)]
-    [InlineData("altinn:serviceowner/instances.write", null)]
-    public async Task Post_Org_Ok(string scope, long? invalidScopeRequests)
+    [InlineData("", "missing_builtin")]
+    [InlineData("altinn:serviceowner/instances.write", "ok_serviceowner_builtin")]
+    public async Task Post_Org_Ok(string scope, string expectedScopeCheck)
     {
         // Arrange
         string appId = "tdd/endring-av-navn";
@@ -646,7 +713,7 @@ public class InstancesControllerTests : IAsyncLifetime
         string json = await response.Content.ReadAsStringAsync();
         Instance createdInstance = JsonConvert.DeserializeObject<Instance>(json);
         Assert.NotNull(createdInstance);
-        await _testTelemetry.AssertRequestsWithInvalidScopesCountAsync(invalidScopeRequests);
+        await _testTelemetry.AssertScopeCheckAsync(response, expectedScopeCheck, "write");
     }
 
     [Theory]
@@ -1250,9 +1317,9 @@ public class InstancesControllerTests : IAsyncLifetime
     /// Expected: List of instances is returned.
     /// </summary>
     [Theory]
-    [InlineData("", 1L)]
-    [InlineData("altinn:serviceowner/instances.read", null)]
-    public async Task GetMany_OrgRequestsAllInstances_Ok(string scope, long? invalidScopeRequests)
+    [InlineData("", "missing_builtin")]
+    [InlineData("altinn:serviceowner/instances.read", "ok_serviceowner_builtin")]
+    public async Task GetMany_OrgRequestsAllInstances_Ok(string scope, string expectedScopeCheck)
     {
         // Arrange
         string requestUri = $"{BasePath}?org=ttd";
@@ -1277,7 +1344,7 @@ public class InstancesControllerTests : IAsyncLifetime
             Assert.Equal(expectedNoInstances, queryResponse.Count);
         }
 
-        await _testTelemetry.AssertRequestsWithInvalidScopesCountAsync(invalidScopeRequests);
+        await _testTelemetry.AssertScopeCheckAsync(response, expectedScopeCheck, "read");
     }
 
     /// <summary>
@@ -1555,6 +1622,37 @@ public class InstancesControllerTests : IAsyncLifetime
         Assert.Equal(expectedNoInstances, queryResponse.Count);
     }
 
+    /// <summary>
+    /// Test case: A user whose token has a scope that only contains the sync adapter scope requests the
+    /// instances of a party they represent.
+    /// Expected: The search is filtered by the PDP as for any other user.
+    /// </summary>
+    [Theory]
+    [InlineData("altinn:storage/instances.syncadapterX")]
+    [InlineData("ALTINN:STORAGE/INSTANCES.SYNCADAPTER")]
+    public async Task GetMany_ScopeOnlyContainingSyncAdapterScope_FiltersByPdp(string scope)
+    {
+        // Arrange
+        string requestUri = $"{BasePath}?instanceOwner.partyId=1600";
+
+        HttpClient client = GetTestClient();
+        string token = PrincipalUtil.GetToken(3, 1337, scopes: [scope]);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        int expectedNoInstances = 3;
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync(requestUri);
+        string json = await response.Content.ReadAsStringAsync();
+        QueryResponse<Instance> queryResponse = JsonConvert.DeserializeObject<
+            QueryResponse<Instance>
+        >(json);
+
+        // Assert
+        Assert.True(response.StatusCode == HttpStatusCode.OK, json);
+        Assert.Equal(expectedNoInstances, queryResponse.Count);
+    }
+
     [Fact]
     public async Task GetMany_DomainQuery_AuthorizesThenMapsAndShapesExactPublicInstanceJson()
     {
@@ -1807,6 +1905,7 @@ public class InstancesControllerTests : IAsyncLifetime
         DefaultHttpContext httpContext = new() { User = PrincipalUtil.GetPrincipal(3, 1337) };
         InstancesController controller = new(
             repository.Object,
+            repository.Object,
             Mock.Of<IPartiesWithInstancesClient>(),
             Mock.Of<ILogger<InstancesController>>(),
             AuthorizationServiceFactory.Create(new Mock<IPDP>(), repository, httpContext),
@@ -1814,7 +1913,7 @@ public class InstancesControllerTests : IAsyncLifetime
             Mock.Of<IRegisterService>(),
             Mock.Of<IApplicationService>(),
             Options.Create(new Altinn.Platform.Storage.Configuration.GeneralSettings()),
-            Mock.Of<IProcessAuthorizer>()
+            new ScopeAuthorizerStub()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -3528,21 +3627,22 @@ public class InstancesControllerTests : IAsyncLifetime
         repository
             .Setup(repo => repo.GetOne(instance.Id, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(instance);
-        var authorizer = new Mock<IProcessAuthorizer>(MockBehavior.Strict);
-        authorizer
-            .Setup(auth => auth.AuthorizeDataValuesUpdate(instance, true))
-            .ReturnsAuthorization(true);
         DefaultHttpContext httpContext = new();
         return new InstancesController(
             repository.Object,
+            repository.Object,
             Mock.Of<IPartiesWithInstancesClient>(),
             NullLogger<InstancesController>.Instance,
-            AuthorizationServiceFactory.Create(new Mock<IPDP>(), repository, httpContext),
+            AuthorizationServiceFactory.Create(
+                new Mock<IPDP>().SetupPermit(),
+                repository,
+                httpContext
+            ),
             Mock.Of<IInstanceEventService>(),
             Mock.Of<IRegisterService>(),
             Mock.Of<IApplicationService>(),
             Options.Create(new GeneralSettings()),
-            authorizer.Object
+            new ScopeAuthorizerStub()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -3661,13 +3761,6 @@ public class InstancesControllerTests : IAsyncLifetime
         applicationService
             .Setup(service => service.GetApplicationOrErrorAsync(internalInstance.AppId))
             .ReturnsAsync((new Application { Id = internalInstance.AppId }, null));
-        Mock<IProcessAuthorizer> processAuthorizer = new(MockBehavior.Strict);
-        processAuthorizer
-            .Setup(authorizer => authorizer.AuthorizePresentationTextsUpdate(internalInstance))
-            .ReturnsAuthorization(true);
-        processAuthorizer
-            .Setup(authorizer => authorizer.AuthorizeDataValuesUpdate(internalInstance, true))
-            .ReturnsAuthorization(true);
         DefaultHttpContext httpContext = new()
         {
             User = new ClaimsPrincipal(
@@ -3682,6 +3775,7 @@ public class InstancesControllerTests : IAsyncLifetime
         };
         InstancesController controller = new(
             repository.Object,
+            repository.Object,
             Mock.Of<IPartiesWithInstancesClient>(),
             NullLogger<InstancesController>.Instance,
             AuthorizationServiceFactory.Create(
@@ -3693,7 +3787,7 @@ public class InstancesControllerTests : IAsyncLifetime
             Mock.Of<IRegisterService>(),
             applicationService.Object,
             Options.Create(new GeneralSettings { Hostname = "https://storage.test" }),
-            processAuthorizer.Object
+            new ScopeAuthorizerStub()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -3814,6 +3908,7 @@ public class InstancesControllerTests : IAsyncLifetime
         });
 
         var client = factory.CreateClient();
+        TestTelemetry.IdentifyRequests(client);
 
         _testTelemetry = factory.Services.GetRequiredService<TestTelemetry>();
         _requestTracker = factory.Services.GetRequiredService<RequestTracker>();

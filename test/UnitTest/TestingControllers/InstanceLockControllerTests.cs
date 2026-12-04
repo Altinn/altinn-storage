@@ -125,7 +125,7 @@ public class InstanceLockControllerTest : IAsyncLifetime
     public async Task AcquireInstanceLock_InstanceNotFound_ReturnsNotFound()
     {
         // Arrange
-        var instanceGuid = Guid.NewGuid();
+        var instanceGuid = Guid.Parse("15dbc7a4-e878-4487-a0b7-eaf889782686");
         var requestUri = $"storage/api/v1/instances/{_partyId}/{instanceGuid}/lock";
 
         var lockRequest = new InstanceLockRequest { TtlSeconds = 300 };
@@ -365,7 +365,7 @@ public class InstanceLockControllerTest : IAsyncLifetime
         var lockSecret = new byte[20];
         new Random().NextBytes(lockSecret);
         var lockToken = new LockToken(lockId, lockSecret).CreateToken();
-        var instanceGuid = Guid.NewGuid();
+        var instanceGuid = Guid.Parse("347560b0-e9ea-4ffa-94ab-cf26b4546f03");
         var requestUri = $"storage/api/v1/instances/{_partyId}/{instanceGuid}/lock";
 
         var lockRequest = new InstanceLockRequest { TtlSeconds = 300 };

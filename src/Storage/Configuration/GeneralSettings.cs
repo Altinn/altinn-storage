@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using Altinn.Platform.Storage.Authorization.Scopes;
 
 namespace Altinn.Platform.Storage.Configuration;
 
@@ -124,4 +125,18 @@ public class GeneralSettings
     /// </summary>
     [Range(1, 3600)]
     public int FileScanReadUrlLifetimeSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Gets or sets whether the built-in API scopes are enforced on instance endpoints: <c>altinn:instances.*</c>
+    /// for users, <c>altinn:serviceowner/instances.*</c> for service owners. It also governs the check that an
+    /// instance belongs to the party in the route. When false, a missing scope or another party is only
+    /// recorded on the request metric and logged.
+    /// </summary>
+    public bool EnforceInstanceBuiltInScopes { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the API scopes that apps define in <c>apiScopes</c> are enforced on instance
+    /// endpoints. When false, a missing scope is only recorded on the request metric and logged.
+    /// </summary>
+    public bool EnforceInstanceAppScopes { get; set; }
 }

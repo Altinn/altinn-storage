@@ -418,7 +418,7 @@ public class InstanceMutationsControllerUnitTests
         fixture.InstanceInternal.Process = new ProcessState
         {
             Status = currentProcessStatus,
-            CurrentTask = new ProcessElementInfo { ElementId = "Task_1" },
+            CurrentTask = new ProcessElementInfo { ElementId = "Task_1", AltinnTaskType = "data" },
         };
         SetupCapturingMutationRepository(fixture, instanceGuid, mutation =>
             capturedMutation = mutation
@@ -466,14 +466,8 @@ public class InstanceMutationsControllerUnitTests
             "3",
             fixture.HttpContext.Response.Headers[StorageHeaders.ProcessStateVersion].Single()
         );
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                ),
-            Times.Never
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -526,7 +520,7 @@ public class InstanceMutationsControllerUnitTests
         fixture.InstanceInternal.Process = new ProcessState
         {
             Status = ProcessStatus.Idle,
-            CurrentTask = new ProcessElementInfo { ElementId = "Task_1" },
+            CurrentTask = new ProcessElementInfo { ElementId = "Task_1", AltinnTaskType = "data" },
         };
         SetupCapturingMutationRepository(
             fixture,
@@ -707,22 +701,19 @@ public class InstanceMutationsControllerUnitTests
             """,
             CreateFormFile("attachment")
         );
-        if (instanceField == "dataValues")
+        fixture.InstanceInternal.Process = new ProcessState
         {
-            fixture
-                .ProcessAuthorizer.Setup(authorizer =>
-                    authorizer.AuthorizeDataValuesUpdate(It.IsAny<InstanceInternal>(), true)
-                )
-                .ReturnsAuthorization(false);
-        }
-        else
-        {
-            fixture
-                .ProcessAuthorizer.Setup(authorizer =>
-                    authorizer.AuthorizePresentationTextsUpdate(It.IsAny<InstanceInternal>())
-                )
-                .ReturnsAuthorization(false);
-        }
+            CurrentTask = new ProcessElementInfo
+            {
+                ElementId = "Task_1",
+                AltinnTaskType = "confirmation",
+            },
+        };
+        fixture.Pdp.SetupDecisions(question =>
+            question.Action is "confirm" or "reject"
+                ? PdpMockExtensions.Deny
+                : PdpMockExtensions.Permit
+        );
 
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
@@ -1637,7 +1628,7 @@ public class InstanceMutationsControllerUnitTests
         instanceInternal.Process = new ProcessState
         {
             Status = ProcessStatus.Processing,
-            CurrentTask = new ProcessElementInfo { ElementId = "Task_1" },
+            CurrentTask = new ProcessElementInfo { ElementId = "Task_1", AltinnTaskType = "data" },
         };
         string mutationJson = $$"""
             {
@@ -2253,14 +2244,8 @@ public class InstanceMutationsControllerUnitTests
             Times.Once
         );
         fixture.Pdp.VerifyAsked(AuthorizationActions.Delete, Times.Never());
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                ),
-            Times.Never
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -3238,11 +3223,6 @@ public class InstanceMutationsControllerUnitTests
             }
             """
         );
-        fixture
-            .ProcessAuthorizer.Setup(authorizer =>
-                authorizer.AuthorizeDataValuesUpdate(It.IsAny<InstanceInternal>(), true)
-            )
-            .ReturnsAuthorization(false);
         fixture.Pdp.SetupPermitAction("sign", false);
         fixture
             .MutationRepository.Setup(repository =>
@@ -3281,15 +3261,9 @@ public class InstanceMutationsControllerUnitTests
                 ),
             Times.Once
         );
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeDataValuesUpdate(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<bool>()
-                ),
-            Times.Never
-        );
         fixture.Pdp.VerifyAsked("sign", Times.Never());
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -3365,18 +3339,8 @@ public class InstanceMutationsControllerUnitTests
             processStateVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
             fixture.HttpContext.Response.Headers[StorageHeaders.ProcessStateVersion].Single()
         );
-        fixture.ProcessAuthorizer.Verify(
-            authorizer => authorizer.AuthorizePresentationTextsUpdate(It.IsAny<InstanceInternal>()),
-            Times.Never
-        );
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeDataValuesUpdate(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<bool>()
-                ),
-            Times.Never
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
         fixture.DataRepository.Verify(
             repository =>
                 repository.CreateBlobVersionId(
@@ -3558,16 +3522,13 @@ public class InstanceMutationsControllerUnitTests
         );
         fixture.InstanceInternal.Process = new ProcessState
         {
-            CurrentTask = new ProcessElementInfo { ElementId = "Task_1", AltinnTaskType = "data" },
+            CurrentTask = new ProcessElementInfo
+            {
+                ElementId = "Task_1",
+                AltinnTaskType = "confirmation",
+            },
         };
-        fixture
-            .ProcessAuthorizer.Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(false);
+        fixture.Pdp.SetupPermitAction("confirm", false);
 
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
@@ -3576,11 +3537,15 @@ public class InstanceMutationsControllerUnitTests
         );
 
         await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
+        fixture.Pdp.VerifyAsked(
+            question => question.Action == "confirm" && question.Task == "Task_1",
+            Times.Once()
+        );
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
     [Fact]
-    public async Task CommitMutation_ProcessStateOnInstanceWithoutCurrentTask_RefusedByProcessAuthorizer_ReturnsForbidden()
+    public async Task CommitMutation_ProcessStateOnInstanceWithoutCurrentTask_UserIsRefusedWithoutPdp()
     {
         Guid instanceGuid = Guid.NewGuid();
         AggregateMutationFixture fixture = CreateAggregateMutationFixture(
@@ -3597,14 +3562,6 @@ public class InstanceMutationsControllerUnitTests
             }
             """
         );
-        fixture
-            .ProcessAuthorizer.Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(false);
 
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
@@ -3613,16 +3570,13 @@ public class InstanceMutationsControllerUnitTests
         );
 
         await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(fixture.InstanceInternal, It.IsAny<ProcessState>()),
-            Times.Once
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
     [Fact]
-    public async Task CommitMutation_ProcessStateOnNotStartedInstance_AuthorizedByProcessAuthorizer_Applies()
+    public async Task CommitMutation_ProcessStateOnNotStartedInstance_AppIsAuthorizedWithoutPdp_Applies()
     {
         Guid instanceGuid = Guid.NewGuid();
         AggregateMutationFixture fixture = CreateAggregateMutationFixture(
@@ -3644,6 +3598,7 @@ public class InstanceMutationsControllerUnitTests
             }
             """
         );
+        fixture.HttpContext.User = CreateOrgPrincipal(_org);
         InstanceMutationCommit capturedMutation = null;
         SetupCapturingMutationRepository(fixture, instanceGuid, mutation =>
             capturedMutation = mutation
@@ -3657,11 +3612,8 @@ public class InstanceMutationsControllerUnitTests
 
         Assert.IsType<OkObjectResult>(result.Result);
         Assert.Equal("Task_1", capturedMutation.InstanceUpdates.Process.CurrentTask.ElementId);
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(fixture.InstanceInternal, It.IsAny<ProcessState>()),
-            Times.Once
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
     }
 
     [Fact]
@@ -3748,11 +3700,6 @@ public class InstanceMutationsControllerUnitTests
             ["Deleted"],
             capturedMutation.InstanceEvents.Select(instanceEvent => instanceEvent.EventType)
         );
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(instanceInternal, It.IsAny<ProcessState>()),
-            Times.Once
-        );
     }
 
     [Fact]
@@ -3797,14 +3744,8 @@ public class InstanceMutationsControllerUnitTests
         OkObjectResult ok = Assert.IsType<OkObjectResult>(result.Result);
         InstanceMutationResponse response = Assert.IsType<InstanceMutationResponse>(ok.Value);
         Assert.True(response.Replayed);
-        fixture.ProcessAuthorizer.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                ),
-            Times.Never
-        );
+        // Only the instance load asked Altinn Authorization.
+        fixture.Pdp.VerifyRequests(Times.Once());
     }
 
     [Fact]
@@ -5688,7 +5629,6 @@ public class InstanceMutationsControllerUnitTests
         Mock<IDataService> dataServiceMock = new();
         Mock<IInstanceEventService> instanceEventServiceMock = new();
         Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
 
         dataRepositoryMock
             .Setup(repository =>
@@ -5776,25 +5716,6 @@ public class InstanceMutationsControllerUnitTests
                 (Guid _, long _, InstanceMutationCommit mutation, CancellationToken _) =>
                     CreateApplyResult(instanceInternal, mutation)
             );
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizePresentationTextsUpdate(It.IsAny<InstanceInternal>())
-            )
-            .ReturnsAuthorization(true);
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeDataValuesUpdate(It.IsAny<InstanceInternal>(), true)
-            )
-            .ReturnsAuthorization(true);
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
-
         DefaultHttpContext httpContext = new() { User = PrincipalUtil.GetPrincipal(200001, 1337) };
         if (mutationJson is not null)
         {
@@ -5809,8 +5730,7 @@ public class InstanceMutationsControllerUnitTests
             dataServiceMock.Object,
             instanceEventServiceMock.Object,
             Options.Create(new GeneralSettings { Hostname = "https://altinn.no/" }),
-            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext),
-            processAuthorizerMock.Object
+            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext)
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -5826,8 +5746,7 @@ public class InstanceMutationsControllerUnitTests
             dataServiceMock,
             mutationRepositoryMock,
             instanceEventServiceMock,
-            pdpMock,
-            processAuthorizerMock
+            pdpMock
         );
     }
 
@@ -6197,7 +6116,6 @@ public class InstanceMutationsControllerUnitTests
         Mock<IDataService> DataService,
         Mock<IInstanceMutationRepository> MutationRepository,
         Mock<IInstanceEventService> InstanceEventService,
-        Mock<IPDP> Pdp,
-        Mock<IProcessAuthorizer> ProcessAuthorizer
+        Mock<IPDP> Pdp
     );
 }

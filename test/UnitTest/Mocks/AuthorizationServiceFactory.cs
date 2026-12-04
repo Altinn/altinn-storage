@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Repository;
 using Microsoft.AspNetCore.Http;
@@ -28,6 +29,7 @@ internal static class AuthorizationServiceFactory
     /// Creates the service. The caller is the user of <paramref name="httpContext"/> when the service
     /// asks, so a test can give the controller and the service the same context and change its user
     /// later. Decisions are cached in <paramref name="memoryCache"/>, or in a cache of the service's own.
+    /// Without <paramref name="scopeAuthorizer"/>, every API scope and party check passes.
     /// </summary>
     public static AuthorizationService Create(
         Mock<IPDP> pdp,
@@ -35,13 +37,23 @@ internal static class AuthorizationServiceFactory
         HttpContext httpContext,
         GeneralSettings? settings = null,
         IMemoryCache? memoryCache = null,
-        ILogger<AuthorizationService>? logger = null
-    ) => Create(pdp.Object, instanceRepository.Object, httpContext, settings, memoryCache, logger);
+        ILogger<AuthorizationService>? logger = null,
+        IInstanceScopeAuthorizer? scopeAuthorizer = null
+    ) =>
+        Create(
+            pdp.Object,
+            instanceRepository.Object,
+            httpContext,
+            settings,
+            memoryCache,
+            logger,
+            scopeAuthorizer
+        );
 
     /// <summary>
     /// Creates the service over an instance repository that is not a mock, such as the database-backed
     /// repository of an integration test. Otherwise as
-    /// <see cref="Create(Mock{IPDP}, Mock{IInstanceRepository}, HttpContext, GeneralSettings?, IMemoryCache?, ILogger{AuthorizationService}?)"/>.
+    /// <see cref="Create(Mock{IPDP}, Mock{IInstanceRepository}, HttpContext, GeneralSettings?, IMemoryCache?, ILogger{AuthorizationService}?, IInstanceScopeAuthorizer?)"/>.
     /// </summary>
     public static AuthorizationService Create(
         Mock<IPDP> pdp,
@@ -49,13 +61,23 @@ internal static class AuthorizationServiceFactory
         HttpContext httpContext,
         GeneralSettings? settings = null,
         IMemoryCache? memoryCache = null,
-        ILogger<AuthorizationService>? logger = null
-    ) => Create(pdp.Object, instanceRepository, httpContext, settings, memoryCache, logger);
+        ILogger<AuthorizationService>? logger = null,
+        IInstanceScopeAuthorizer? scopeAuthorizer = null
+    ) =>
+        Create(
+            pdp.Object,
+            instanceRepository,
+            httpContext,
+            settings,
+            memoryCache,
+            logger,
+            scopeAuthorizer
+        );
 
     /// <summary>
     /// Creates the service over a PDP that is not a mock, such as the policy-evaluating test PDP.
     /// Otherwise as
-    /// <see cref="Create(Mock{IPDP}, Mock{IInstanceRepository}, HttpContext, GeneralSettings?, IMemoryCache?, ILogger{AuthorizationService}?)"/>.
+    /// <see cref="Create(Mock{IPDP}, Mock{IInstanceRepository}, HttpContext, GeneralSettings?, IMemoryCache?, ILogger{AuthorizationService}?, IInstanceScopeAuthorizer?)"/>.
     /// </summary>
     public static AuthorizationService Create(
         IPDP pdp,
@@ -63,7 +85,8 @@ internal static class AuthorizationServiceFactory
         HttpContext httpContext,
         GeneralSettings? settings = null,
         IMemoryCache? memoryCache = null,
-        ILogger<AuthorizationService>? logger = null
+        ILogger<AuthorizationService>? logger = null,
+        IInstanceScopeAuthorizer? scopeAuthorizer = null
     )
     {
         settings ??= new GeneralSettings();
@@ -75,7 +98,8 @@ internal static class AuthorizationServiceFactory
             Options.Create(settings),
             memoryCache ?? new MemoryCache(new MemoryCacheOptions()),
             Options.Create(new PepSettings { PdpDecisionCachingTimeout = 5 }),
-            instanceRepository
+            instanceRepository,
+            scopeAuthorizer ?? new ScopeAuthorizerStub()
         );
     }
 
