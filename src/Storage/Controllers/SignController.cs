@@ -122,7 +122,7 @@ public class SignController : StorageControllerBase
         }
         catch (StorageVersionMismatchException exception)
         {
-            return VersionPreconditionHelper.VersionMismatch(Response, exception);
+            return Problem(VersionPreconditionHelper.VersionMismatch(Response, exception));
         }
         catch (ProcessStatusConflictException exception)
         {

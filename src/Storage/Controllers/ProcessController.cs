@@ -141,11 +141,13 @@ public class ProcessController : StorageControllerBase
             && preconditions.InstanceVersion != currentVersions.InstanceVersion
         )
         {
-            return VersionPreconditionHelper.VersionMismatch(
-                Response,
-                new InstanceVersionMismatchException(
-                    currentVersions.InstanceVersion,
-                    currentVersions.ProcessStateVersion
+            return Problem(
+                VersionPreconditionHelper.VersionMismatch(
+                    Response,
+                    new InstanceVersionMismatchException(
+                        currentVersions.InstanceVersion,
+                        currentVersions.ProcessStateVersion
+                    )
                 )
             );
         }
@@ -155,11 +157,13 @@ public class ProcessController : StorageControllerBase
             && preconditions.ProcessStateVersion != currentVersions.ProcessStateVersion
         )
         {
-            return VersionPreconditionHelper.VersionMismatch(
-                Response,
-                new ProcessStateVersionMismatchException(
-                    currentVersions.InstanceVersion,
-                    currentVersions.ProcessStateVersion
+            return Problem(
+                VersionPreconditionHelper.VersionMismatch(
+                    Response,
+                    new ProcessStateVersionMismatchException(
+                        currentVersions.InstanceVersion,
+                        currentVersions.ProcessStateVersion
+                    )
                 )
             );
         }
@@ -187,7 +191,7 @@ public class ProcessController : StorageControllerBase
         }
         catch (StorageVersionMismatchException e)
         {
-            return VersionPreconditionHelper.VersionMismatch(Response, e);
+            return Problem(VersionPreconditionHelper.VersionMismatch(Response, e));
         }
         catch (ProcessStatusConflictException e)
         {
@@ -284,11 +288,13 @@ public class ProcessController : StorageControllerBase
             && preconditions.InstanceVersion != currentVersions.InstanceVersion
         )
         {
-            return VersionPreconditionHelper.VersionMismatch(
-                Response,
-                new InstanceVersionMismatchException(
-                    currentVersions.InstanceVersion,
-                    currentVersions.ProcessStateVersion
+            return Problem(
+                VersionPreconditionHelper.VersionMismatch(
+                    Response,
+                    new InstanceVersionMismatchException(
+                        currentVersions.InstanceVersion,
+                        currentVersions.ProcessStateVersion
+                    )
                 )
             );
         }
@@ -298,11 +304,13 @@ public class ProcessController : StorageControllerBase
             && preconditions.ProcessStateVersion != currentVersions.ProcessStateVersion
         )
         {
-            return VersionPreconditionHelper.VersionMismatch(
-                Response,
-                new ProcessStateVersionMismatchException(
-                    currentVersions.InstanceVersion,
-                    currentVersions.ProcessStateVersion
+            return Problem(
+                VersionPreconditionHelper.VersionMismatch(
+                    Response,
+                    new ProcessStateVersionMismatchException(
+                        currentVersions.InstanceVersion,
+                        currentVersions.ProcessStateVersion
+                    )
                 )
             );
         }
@@ -425,7 +433,7 @@ public class ProcessController : StorageControllerBase
         }
         catch (StorageVersionMismatchException e)
         {
-            return VersionPreconditionHelper.VersionMismatch(Response, e);
+            return Problem(VersionPreconditionHelper.VersionMismatch(Response, e));
         }
         catch (RepositoryException e) when (e.StatusCodeSuggestion.HasValue)
         {

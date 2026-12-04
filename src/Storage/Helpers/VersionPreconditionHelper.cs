@@ -82,21 +82,9 @@ public static class VersionPreconditionHelper
     }
 
     /// <summary>
-    /// Creates a 412 response for a version mismatch and writes current version headers.
-    /// </summary>
-    public static ObjectResult VersionMismatch(
-        HttpResponse response,
-        StorageVersionMismatchException exception
-    ) =>
-        new(VersionMismatchProblem(response, exception))
-        {
-            StatusCode = StatusCodes.Status412PreconditionFailed,
-        };
-
-    /// <summary>
     /// Creates the 412 problem for a version mismatch and writes current version headers.
     /// </summary>
-    public static ProblemDetails VersionMismatchProblem(
+    public static ProblemDetails VersionMismatch(
         HttpResponse response,
         StorageVersionMismatchException exception
     )
