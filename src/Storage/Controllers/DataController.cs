@@ -128,11 +128,11 @@ public class DataController : StorageControllerBase
             string ifProcessStateVersionMatch = null
     )
     {
-        (VersionPreconditions preconditions, ActionResult preconditionError) =
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
             VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
-        if (preconditionError is not null)
+        if (preconditionProblem is not null)
         {
-            return preconditionError;
+            return Problem(preconditionProblem);
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
@@ -698,11 +698,11 @@ public class DataController : StorageControllerBase
             string ifProcessStateVersionMatch = null
     )
     {
-        (VersionPreconditions preconditions, ActionResult preconditionError) =
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
             VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
-        if (preconditionError is not null)
+        if (preconditionProblem is not null)
         {
-            return preconditionError;
+            return Problem(preconditionProblem);
         }
 
         if (instanceOwnerPartyId == 0 || string.IsNullOrEmpty(dataType) || Request.Body == null)
@@ -880,11 +880,11 @@ public class DataController : StorageControllerBase
             string ifProcessStateVersionMatch = null
     )
     {
-        (VersionPreconditions preconditions, ActionResult preconditionError) =
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
             VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
-        if (preconditionError is not null)
+        if (preconditionProblem is not null)
         {
-            return preconditionError;
+            return Problem(preconditionProblem);
         }
 
         if (instanceOwnerPartyId == 0 || Request.Body == null)
@@ -1221,11 +1221,11 @@ public class DataController : StorageControllerBase
             string ifProcessStateVersionMatch = null
     )
     {
-        (VersionPreconditions preconditions, ActionResult preconditionError) =
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
             VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
-        if (preconditionError is not null)
+        if (preconditionProblem is not null)
         {
-            return preconditionError;
+            return Problem(preconditionProblem);
         }
 
         if (

@@ -153,11 +153,11 @@ public class InstanceMutationsController(
         [FromHeader(Name = StorageHeaders.IdempotencyKey)] string idempotencyKeyHeader = null
     )
     {
-        (VersionPreconditions preconditions, ActionResult preconditionError) =
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
             VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
-        if (preconditionError is not null)
+        if (preconditionProblem is not null)
         {
-            return preconditionError;
+            return Problem(preconditionProblem);
         }
 
         (Guid? idempotencyKey, ProblemDetails idempotencyKeyProblem) =
