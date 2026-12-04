@@ -300,7 +300,7 @@ public class InstanceMutationsController(
             }
         }
 
-        (AppliedMutationWork appliedMutation, ActionResult mutationError) =
+        (AppliedMutationWork appliedMutation, ProblemDetails mutationProblem) =
             await PrepareAndApplyMutation(
                 mutationRequest,
                 multipartReader,
@@ -312,9 +312,9 @@ public class InstanceMutationsController(
                 idempotencyKey,
                 cancellationToken
             );
-        if (mutationError is not null)
+        if (mutationProblem is not null)
         {
-            return mutationError;
+            return Problem(mutationProblem);
         }
 
         PreparedMutationWork preparedWork = appliedMutation.PreparedWork;
@@ -508,7 +508,7 @@ public class InstanceMutationsController(
         return null;
     }
 
-    private ActionResult ValidateTaskBindings(
+    private static ProblemDetails ValidateTaskBindings(
         InstanceMutationRequest mutationRequest,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
         InstanceInternal instance,
@@ -526,7 +526,7 @@ public class InstanceMutationsController(
             DataType dataType = application.DataTypes.FirstOrDefault(e => e.Id == dataTypeId);
             if (dataType?.GetTaskBindingConflict(instance, isDelete) is { } conflict)
             {
-                return Problem(conflict);
+                return conflict;
             }
         }
 
@@ -580,7 +580,10 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<(AppliedMutationWork Result, ActionResult Error)> PrepareAndApplyMutation(
+    private async Task<(
+        AppliedMutationWork Result,
+        ProblemDetails Problem
+    )> PrepareAndApplyMutation(
         InstanceMutationRequest mutationRequest,
         MultipartReader multipartReader,
         InstanceInternal instance,
@@ -603,18 +606,18 @@ public class InstanceMutationsController(
                 mutationRequest.ExpectedProcessStatus
             );
 
-            ActionResult taskBindingError = ValidateTaskBindings(
+            ProblemDetails taskBindingProblem = ValidateTaskBindings(
                 mutationRequest,
                 existingDataElementsById,
                 instance,
                 application
             );
-            if (taskBindingError is not null)
+            if (taskBindingProblem is not null)
             {
-                return (null, taskBindingError);
+                return (null, taskBindingProblem);
             }
 
-            ActionResult validationError = await ValidateMutationPlan(
+            ProblemDetails validationProblem = await ValidateMutationPlan(
                 mutationRequest,
                 multipartReader,
                 existingDataElementsById,
@@ -623,9 +626,9 @@ public class InstanceMutationsController(
                 plan,
                 cancellationToken
             );
-            if (validationError is not null)
+            if (validationProblem is not null)
             {
-                return (null, validationError);
+                return (null, validationProblem);
             }
 
             MutationInstanceUpdates mutationUpdates = BuildMutationInstanceUpdates(
@@ -636,8 +639,8 @@ public class InstanceMutationsController(
             Dictionary<string, StagedFileContent> stagedByPartName = new(StringComparer.Ordinal);
             if (multipartReader is not null)
             {
-                ActionResult streamingError;
-                (stagedByPartName, streamingError) = await StreamFilePartsAndStageBlobs(
+                ProblemDetails streamingProblem;
+                (stagedByPartName, streamingProblem) = await StreamFilePartsAndStageBlobs(
                     multipartReader,
                     plan,
                     instance,
@@ -645,10 +648,10 @@ public class InstanceMutationsController(
                     blobStaging,
                     cancellationToken
                 );
-                if (streamingError is not null)
+                if (streamingProblem is not null)
                 {
                     await CleanupStagedBlobs(blobStaging);
-                    return (null, streamingError);
+                    return (null, streamingProblem);
                 }
             }
 
@@ -681,7 +684,7 @@ public class InstanceMutationsController(
         catch (StorageVersionMismatchException exception)
         {
             await CleanupStagedBlobs(blobStaging);
-            return (null, VersionPreconditionHelper.VersionMismatch(Response, exception));
+            return (null, VersionPreconditionHelper.VersionMismatchProblem(Response, exception));
         }
         catch (DataElementBlobVersionMismatchException exception)
         {
@@ -692,28 +695,42 @@ public class InstanceMutationsController(
                 exception.CurrentProcessStateVersion
             );
 
-            return (null, StatusCode(StatusCodes.Status412PreconditionFailed, exception.Message));
+            return (
+                null,
+                new ProblemDetails
+                {
+                    Status = StatusCodes.Status412PreconditionFailed,
+                    Type = "data_element_blob_version_mismatch",
+                    Title = "Data element blob version mismatch",
+                    Detail = exception.Message,
+                }
+            );
         }
         catch (ProcessStatusConflictException exception)
         {
             await CleanupStagedBlobs(blobStaging);
             return (
                 null,
-                Problem(
-                    new ProblemDetails
-                    {
-                        Detail = exception.Message,
-                        Status = StatusCodes.Status409Conflict,
-                        Title = "Process status conflict",
-                        Type = "process_status_conflict",
-                    }
-                )
+                new ProblemDetails
+                {
+                    Detail = exception.Message,
+                    Status = StatusCodes.Status409Conflict,
+                    Title = "Process status conflict",
+                    Type = "process_status_conflict",
+                }
             );
         }
         catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
         {
             await CleanupStagedBlobs(blobStaging);
-            return (null, StatusCode((int)exception.StatusCodeSuggestion.Value, exception.Message));
+            return (
+                null,
+                new ProblemDetails
+                {
+                    Status = (int)exception.StatusCodeSuggestion.Value,
+                    Detail = exception.Message,
+                }
+            );
         }
         catch (Exception exception)
         {
@@ -726,7 +743,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<ActionResult> ValidateMutationPlan(
+    private async Task<ProblemDetails> ValidateMutationPlan(
         InstanceMutationRequest mutationRequest,
         MultipartReader multipartReader,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
@@ -736,26 +753,27 @@ public class InstanceMutationsController(
         CancellationToken cancellationToken
     )
     {
-        BadRequestObjectResult duplicateDataElementIdError =
-            ValidateDuplicateDataElementMutationIds(mutationRequest);
-        if (duplicateDataElementIdError is not null)
+        ProblemDetails duplicateDataElementIdProblem = ValidateDuplicateDataElementMutationIds(
+            mutationRequest
+        );
+        if (duplicateDataElementIdProblem is not null)
         {
-            return duplicateDataElementIdError;
+            return duplicateDataElementIdProblem;
         }
 
-        ActionResult validationError = await ValidateCreateDataElements(
+        ProblemDetails validationProblem = await ValidateCreateDataElements(
             mutationRequest,
             instance,
             application,
             plan,
             cancellationToken
         );
-        if (validationError is not null)
+        if (validationProblem is not null)
         {
-            return validationError;
+            return validationProblem;
         }
 
-        validationError = await ValidateUpdateDataElements(
+        validationProblem = await ValidateUpdateDataElements(
             mutationRequest,
             existingDataElementsById,
             instance,
@@ -763,17 +781,17 @@ public class InstanceMutationsController(
             plan,
             cancellationToken
         );
-        if (validationError is not null)
+        if (validationProblem is not null)
         {
-            return validationError;
+            return validationProblem;
         }
 
         if (multipartReader is null && plan.ExpectedFileParts.Count > 0)
         {
-            return BadRequest("File parts require a multipart/form-data request.");
+            return InvalidMutationRequest("File parts require a multipart/form-data request.");
         }
 
-        validationError = await ValidateDeleteDataElements(
+        validationProblem = await ValidateDeleteDataElements(
             mutationRequest,
             existingDataElementsById,
             instance,
@@ -781,15 +799,15 @@ public class InstanceMutationsController(
             plan,
             cancellationToken
         );
-        if (validationError is not null)
+        if (validationProblem is not null)
         {
-            return validationError;
+            return validationProblem;
         }
 
         return null;
     }
 
-    private BadRequestObjectResult ValidateDuplicateDataElementMutationIds(
+    private static ProblemDetails ValidateDuplicateDataElementMutationIds(
         InstanceMutationRequest mutationRequest
     )
     {
@@ -804,7 +822,7 @@ public class InstanceMutationsController(
             )
         )
         {
-            return BadRequest(
+            return InvalidMutationRequest(
                 $"dataElementId '{duplicateDataElementId}' is referenced by more than one operation."
             );
         }
@@ -1000,7 +1018,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<ActionResult> ValidateCreateDataElements(
+    private async Task<ProblemDetails> ValidateCreateDataElements(
         InstanceMutationRequest mutationRequest,
         InstanceInternal instance,
         Application application,
@@ -1014,12 +1032,12 @@ public class InstanceMutationsController(
         {
             if (string.IsNullOrWhiteSpace(create.DataType))
             {
-                return BadRequest("createDataElements[].dataType is required.");
+                return InvalidMutationRequest("createDataElements[].dataType is required.");
             }
 
             if (string.IsNullOrWhiteSpace(create.ContentPartName))
             {
-                return BadRequest("createDataElements[].contentPartName is required.");
+                return InvalidMutationRequest("createDataElements[].contentPartName is required.");
             }
 
             Guid dataElementId = Guid.NewGuid();
@@ -1030,18 +1048,18 @@ public class InstanceMutationsController(
                 )
             )
             {
-                return BadRequest(
+                return InvalidMutationRequest(
                     $"contentPartName '{create.ContentPartName}' is referenced by more than one operation."
                 );
             }
 
-            (DataType dataType, ActionResult dataTypeError) = GetDataType(
+            (DataType dataType, ProblemDetails dataTypeProblem) = GetDataType(
                 application,
                 create.DataType
             );
             if (dataType is null)
             {
-                return dataTypeError;
+                return dataTypeProblem;
             }
 
             plan.CreateDataElements.Add(
@@ -1104,7 +1122,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<ActionResult> ValidateUpdateDataElements(
+    private async Task<ProblemDetails> ValidateUpdateDataElements(
         InstanceMutationRequest mutationRequest,
         Dictionary<Guid, DataElementInternal> existingDataElements,
         InstanceInternal instance,
@@ -1119,7 +1137,7 @@ public class InstanceMutationsController(
         {
             if (update.DataElementId == Guid.Empty)
             {
-                return BadRequest("updateDataElements[].dataElementId is required.");
+                return InvalidMutationRequest("updateDataElements[].dataElementId is required.");
             }
 
             if (
@@ -1129,39 +1147,33 @@ public class InstanceMutationsController(
                 )
             )
             {
-                return NotFound(
-                    $"Unable to find any data element with id: {update.DataElementId}."
-                );
+                return DataElementNotFound(update.DataElementId);
             }
 
-            (string expectedCurrentBlobVersion, ActionResult blobVersionError) =
+            (string expectedCurrentBlobVersion, ProblemDetails blobVersionProblem) =
                 TryNormalizeExpectedCurrentBlobVersion(update.ExpectedCurrentBlobVersion);
-            if (blobVersionError is not null)
+            if (blobVersionProblem is not null)
             {
-                return blobVersionError;
+                return blobVersionProblem;
             }
 
-            (DataType dataType, ActionResult dataTypeError) = GetDataType(
+            (DataType dataType, ProblemDetails dataTypeProblem) = GetDataType(
                 application,
                 dataElement.DataType
             );
             if (dataType is null)
             {
-                return dataTypeError;
+                return dataTypeProblem;
             }
 
             Dictionary<string, object> propertyList = BuildMetadataPropertyList(update);
             bool hasContentUpdate = !string.IsNullOrWhiteSpace(update.ContentPartName);
             if (hasContentUpdate)
             {
-                ConflictObjectResult contentError = PlanUpdateContent(
-                    update,
-                    dataElement,
-                    dataType
-                );
-                if (contentError is not null)
+                ProblemDetails contentProblem = PlanUpdateContent(update, dataElement, dataType);
+                if (contentProblem is not null)
                 {
-                    return contentError;
+                    return contentProblem;
                 }
 
                 if (
@@ -1171,7 +1183,7 @@ public class InstanceMutationsController(
                     )
                 )
                 {
-                    return BadRequest(
+                    return InvalidMutationRequest(
                         $"contentPartName '{update.ContentPartName}' is referenced by more than one operation."
                     );
                 }
@@ -1179,7 +1191,7 @@ public class InstanceMutationsController(
 
             if (propertyList.Count == 0 && !hasContentUpdate)
             {
-                return BadRequest(
+                return InvalidMutationRequest(
                     $"No metadata or content changes were supplied for data element {update.DataElementId}."
                 );
             }
@@ -1199,7 +1211,7 @@ public class InstanceMutationsController(
         return null;
     }
 
-    private static ConflictObjectResult PlanUpdateContent(
+    private static ProblemDetails PlanUpdateContent(
         InstanceMutationUpdateDataElement update,
         DataElementInternal dataElement,
         DataType dataType
@@ -1207,9 +1219,13 @@ public class InstanceMutationsController(
     {
         if (dataElement.Locked && !dataType.IsTaskBound())
         {
-            return new ConflictObjectResult(
-                $"Data element {update.DataElementId} is locked and cannot be updated"
-            );
+            return new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Type = "data_element_locked",
+                Title = "Data element locked",
+                Detail = $"Data element {update.DataElementId} is locked and cannot be updated",
+            };
         }
 
         return null;
@@ -1283,7 +1299,7 @@ public class InstanceMutationsController(
         work.AddUpdatedContent(scanElement, plannedUpdate.DataType, staged.BlobTimestamp);
     }
 
-    private async Task<ActionResult> ValidateDeleteDataElements(
+    private async Task<ProblemDetails> ValidateDeleteDataElements(
         InstanceMutationRequest mutationRequest,
         Dictionary<Guid, DataElementInternal> existingDataElements,
         InstanceInternal instance,
@@ -1298,7 +1314,7 @@ public class InstanceMutationsController(
         {
             if (delete.DataElementId == Guid.Empty)
             {
-                return BadRequest("deleteDataElements[].dataElementId is required.");
+                return InvalidMutationRequest("deleteDataElements[].dataElementId is required.");
             }
 
             if (
@@ -1308,18 +1324,16 @@ public class InstanceMutationsController(
                 )
             )
             {
-                return NotFound(
-                    $"Unable to find any data element with id: {delete.DataElementId}."
-                );
+                return DataElementNotFound(delete.DataElementId);
             }
 
-            (DataType dataType, ActionResult dataTypeError) = GetDataType(
+            (DataType dataType, ProblemDetails dataTypeProblem) = GetDataType(
                 application,
                 dataElement.DataType
             );
             if (dataType is null)
             {
-                return dataTypeError;
+                return dataTypeProblem;
             }
 
             plan.DeleteDataElements.Add(new PlannedDeleteDataElement(dataElement));
@@ -1531,7 +1545,7 @@ public class InstanceMutationsController(
 
     private async Task<(
         Dictionary<string, StagedFileContent> Staged,
-        ActionResult Error
+        ProblemDetails Problem
     )> StreamFilePartsAndStageBlobs(
         MultipartReader reader,
         ValidatedMutationPlan plan,
@@ -1557,7 +1571,9 @@ public class InstanceMutationsController(
                 {
                     return (
                         null,
-                        BadRequest("Multipart section is missing a Content-Disposition header.")
+                        InvalidMultipartBody(
+                            "Multipart section is missing a Content-Disposition header."
+                        )
                     );
                 }
 
@@ -1566,7 +1582,9 @@ public class InstanceMutationsController(
                 {
                     return (
                         null,
-                        BadRequest("Multipart section Content-Disposition is missing a name.")
+                        InvalidMultipartBody(
+                            "Multipart section Content-Disposition is missing a name."
+                        )
                     );
                 }
 
@@ -1574,7 +1592,7 @@ public class InstanceMutationsController(
                 {
                     return (
                         null,
-                        BadRequest(
+                        InvalidMultipartBody(
                             "Multipart aggregate mutation requests must contain only one 'mutation' field."
                         )
                     );
@@ -1582,14 +1600,14 @@ public class InstanceMutationsController(
 
                 if (!plan.ExpectedFileParts.TryGetValue(name, out ExpectedFilePart expected))
                 {
-                    return (null, BadRequest($"Unexpected multipart part '{name}'."));
+                    return (null, InvalidMultipartBody($"Unexpected multipart part '{name}'."));
                 }
 
                 if (staged.ContainsKey(name))
                 {
                     return (
                         null,
-                        BadRequest(
+                        InvalidMultipartBody(
                             $"Multipart file part name '{name}' was supplied more than once."
                         )
                     );
@@ -1600,7 +1618,7 @@ public class InstanceMutationsController(
                     string blobStoragePath,
                     long size,
                     DateTimeOffset blobTimestamp,
-                    ActionResult stageError
+                    ProblemDetails stageProblem
                 ) = await StageBlob(
                     instance,
                     application,
@@ -1609,9 +1627,9 @@ public class InstanceMutationsController(
                     blobStaging,
                     cancellationToken
                 );
-                if (stageError is not null)
+                if (stageProblem is not null)
                 {
-                    return (null, stageError);
+                    return (null, stageProblem);
                 }
 
                 string fileName = HttpUtility.UrlDecode(contentDisposition.GetFilename());
@@ -1627,14 +1645,17 @@ public class InstanceMutationsController(
         }
         catch (InvalidDataException exception)
         {
-            return (null, BadRequest($"Malformed multipart body: {exception.Message}"));
+            return (null, InvalidMultipartBody($"Malformed multipart body: {exception.Message}"));
         }
         catch (IOException exception)
         {
             // Streaming interleaves reading the request body with writing to blob storage, but
             // the blob SDK wraps its own failures in RequestFailedException (propagated as 500),
             // so an IOException here comes from reading the client's request body.
-            return (null, BadRequest($"Error reading multipart body: {exception.Message}"));
+            return (
+                null,
+                InvalidMultipartBody($"Error reading multipart body: {exception.Message}")
+            );
         }
 
         foreach (
@@ -1643,7 +1664,10 @@ public class InstanceMutationsController(
             )
         )
         {
-            return (null, BadRequest($"No multipart file part named '{partName}' was supplied."));
+            return (
+                null,
+                InvalidMultipartBody($"No multipart file part named '{partName}' was supplied.")
+            );
         }
 
         return (staged, null);
@@ -1909,7 +1933,7 @@ public class InstanceMutationsController(
         string BlobStoragePath,
         long Size,
         DateTimeOffset BlobTimestamp,
-        ActionResult Error
+        ProblemDetails Problem
     )> StageBlob(
         InstanceInternal instance,
         Application application,
@@ -1958,7 +1982,13 @@ public class InstanceMutationsController(
                     null,
                     0,
                     default,
-                    UnprocessableEntity("Could not process attached file")
+                    new ProblemDetails
+                    {
+                        Status = StatusCodes.Status422UnprocessableEntity,
+                        Type = "empty_file",
+                        Title = "Empty file",
+                        Detail = "Could not process attached file",
+                    }
                 );
             }
 
@@ -2039,9 +2069,10 @@ public class InstanceMutationsController(
         return propertyList;
     }
 
-    private (string BlobVersionId, ActionResult Error) TryNormalizeExpectedCurrentBlobVersion(
-        string expectedCurrentBlobVersion
-    )
+    private static (
+        string BlobVersionId,
+        ProblemDetails Problem
+    ) TryNormalizeExpectedCurrentBlobVersion(string expectedCurrentBlobVersion)
     {
         if (string.IsNullOrWhiteSpace(expectedCurrentBlobVersion))
         {
@@ -2053,7 +2084,9 @@ public class InstanceMutationsController(
         {
             return (
                 null,
-                BadRequest("expectedCurrentBlobVersion must identify a blob version id.")
+                InvalidMutationRequest(
+                    "expectedCurrentBlobVersion must identify a blob version id."
+                )
             );
         }
 
@@ -2133,7 +2166,7 @@ public class InstanceMutationsController(
             : (application, null);
     }
 
-    private (DataType DataType, ActionResult ErrorMessage) GetDataType(
+    private static (DataType DataType, ProblemDetails Problem) GetDataType(
         Application application,
         string dataTypeId
     )
@@ -2141,9 +2174,45 @@ public class InstanceMutationsController(
         DataType dataTypeDefinition = application.DataTypes.FirstOrDefault(e => e.Id == dataTypeId);
 
         return dataTypeDefinition is null
-            ? (null, BadRequest("Requested element type is not declared in application metadata"))
+            ? (
+                null,
+                new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Type = "data_type_not_declared",
+                    Title = "Data type not declared",
+                    Detail = "Requested element type is not declared in application metadata",
+                }
+            )
             : (dataTypeDefinition, null);
     }
+
+    private static ProblemDetails InvalidMutationRequest(string detail) =>
+        new()
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Type = "invalid_mutation_request",
+            Title = "Invalid mutation request",
+            Detail = detail,
+        };
+
+    private static ProblemDetails InvalidMultipartBody(string detail) =>
+        new()
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Type = "invalid_multipart_body",
+            Title = "Invalid multipart body",
+            Detail = detail,
+        };
+
+    private static ProblemDetails DataElementNotFound(Guid dataElementId) =>
+        new()
+        {
+            Status = StatusCodes.Status404NotFound,
+            Type = "data_element_not_found",
+            Title = "Data element not found",
+            Detail = $"Unable to find any data element with id: {dataElementId}.",
+        };
 
     private sealed record StagedBlob(
         string Org,
