@@ -58,7 +58,7 @@ public class ScopeCheckTests : IAsyncLifetime
     public async Task Enforce_WrongScope_Returns403ProblemWithoutAskingThePdp(string path)
     {
         Mock<IPDP> pdp = new(MockBehavior.Strict);
-        HttpClient client = GetClient(ScopeCheckMode.Enforce, pdp: pdp);
+        HttpClient client = GetClient(true, pdp: pdp);
         SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: ["altinn:something"]));
 
         using HttpResponseMessage response = await client.GetAsync(path);
@@ -71,7 +71,7 @@ public class ScopeCheckTests : IAsyncLifetime
     [Fact]
     public async Task Observe_WrongScope_IsAllowedAndRecorded()
     {
-        HttpClient client = GetClient(ScopeCheckMode.Observe);
+        HttpClient client = GetClient(false);
         SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: ["altinn:something"]));
 
         using HttpResponseMessage response = await client.GetAsync(InstancePath);
@@ -91,7 +91,7 @@ public class ScopeCheckTests : IAsyncLifetime
         string outcome
     )
     {
-        HttpClient client = GetClient(ScopeCheckMode.Enforce, withApiScopes: withApiScopes);
+        HttpClient client = GetClient(true, withApiScopes: withApiScopes);
         SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: [scope]));
 
         using HttpResponseMessage response = await client.GetAsync(InstancePath);
@@ -109,14 +109,11 @@ public class ScopeCheckTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(ScopeCheckMode.Enforce, HttpStatusCode.NotFound)]
-    [InlineData(ScopeCheckMode.Observe, HttpStatusCode.OK)]
-    public async Task PartyMismatch_IsRefusedOnlyWhenEnforced(
-        ScopeCheckMode mode,
-        HttpStatusCode expected
-    )
+    [InlineData(true, HttpStatusCode.NotFound)]
+    [InlineData(false, HttpStatusCode.OK)]
+    public async Task PartyMismatch_IsRefusedOnlyWhenEnforced(bool enforce, HttpStatusCode expected)
     {
-        HttpClient client = GetClient(mode);
+        HttpClient client = GetClient(enforce);
         SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: [ApiScopeRules.InstancesRead]));
 
         using HttpResponseMessage response = await client.GetAsync(
@@ -130,7 +127,7 @@ public class ScopeCheckTests : IAsyncLifetime
     public async Task Enforce_InstantiationWithoutScope_Returns403ProblemWithoutAskingThePdp()
     {
         Mock<IPDP> pdp = new(MockBehavior.Strict);
-        HttpClient client = GetClient(ScopeCheckMode.Enforce, pdp: pdp);
+        HttpClient client = GetClient(true, pdp: pdp);
         SetToken(client, PrincipalUtil.GetOrgToken("tdd", scope: ApiScopeRules.InstancesWrite));
 
         using HttpResponseMessage response = await client.PostAsync(
@@ -146,7 +143,7 @@ public class ScopeCheckTests : IAsyncLifetime
     [Fact]
     public async Task Enforce_InstantiationWithTheAppsServiceOwnerScope_IsAllowed()
     {
-        HttpClient client = GetClient(ScopeCheckMode.Enforce, withApiScopes: true);
+        HttpClient client = GetClient(true, withApiScopes: true);
         SetToken(
             client,
             PrincipalUtil.GetOrgToken("tdd", scope: "test:tdd/endring-av-navn/serviceowner.write")
@@ -161,55 +158,22 @@ public class ScopeCheckTests : IAsyncLifetime
         await _telemetry.AssertScopeCheckAsync(response, "ok_serviceowner_app", "write");
     }
 
-    [Fact]
-    public async Task Enforce_MessageboxWithoutSyncAdapterScope_Returns403Problem()
-    {
-        Mock<IPDP> pdp = new(MockBehavior.Strict);
-        HttpClient client = GetClient(ScopeCheckMode.Enforce, pdp: pdp);
-        SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: [ApiScopeRules.PortalEndUser]));
-
-        using HttpResponseMessage response = await client.GetAsync(
-            "storage/api/v1/sbl/instances/1337/46133fb5-a9f2-45d4-90b1-f6d93ad40713"
-        );
-
-        await AssertInsufficientScope(response);
-        pdp.VerifyNotAsked();
-        await _telemetry.AssertScopeCheckAsync(response, "missing_syncadapter", "read");
-    }
-
-    [Fact]
-    public async Task Observe_MessageboxWithoutSyncAdapterScope_IsAllowedAndRecorded()
-    {
-        HttpClient client = GetClient(ScopeCheckMode.Observe);
-        SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: [ApiScopeRules.PortalEndUser]));
-
-        using HttpResponseMessage response = await client.GetAsync(
-            "storage/api/v1/sbl/instances/1337/46133fb5-a9f2-45d4-90b1-f6d93ad40713"
-        );
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await _telemetry.AssertScopeCheckAsync(response, "missing_syncadapter", "read");
-    }
-
     [Theory]
-    [InlineData("test:custom/syncadapter", HttpStatusCode.OK)]
-    [InlineData(ApiScopeRules.SyncAdapter, HttpStatusCode.Forbidden)]
-    public async Task Enforce_Messagebox_RequiresTheConfiguredSyncAdapterScope(
+    [InlineData("test:custom/syncadapter", HttpStatusCode.OK, "sync_adapter")]
+    [InlineData(ApiScopeRules.SyncAdapter, HttpStatusCode.Forbidden, "missing_builtin")]
+    public async Task Enforce_SyncAdapter_IsRecognisedByTheConfiguredScope(
         string tokenScope,
-        HttpStatusCode expected
+        HttpStatusCode expected,
+        string outcome
     )
     {
-        HttpClient client = GetClient(
-            ScopeCheckMode.Enforce,
-            syncAdapterScope: "test:custom/syncadapter"
-        );
+        HttpClient client = GetClient(true, syncAdapterScope: "test:custom/syncadapter");
         SetToken(client, PrincipalUtil.GetToken(3, 1337, 3, scopes: [tokenScope]));
 
-        using HttpResponseMessage response = await client.GetAsync(
-            "storage/api/v1/sbl/instances/1337/46133fb5-a9f2-45d4-90b1-f6d93ad40713"
-        );
+        using HttpResponseMessage response = await client.GetAsync(InstancePath);
 
         Assert.Equal(expected, response.StatusCode);
+        await _telemetry.AssertScopeCheckAsync(response, outcome, "read");
     }
 
     private static void SetToken(HttpClient client, string token) =>
@@ -224,7 +188,7 @@ public class ScopeCheckTests : IAsyncLifetime
     }
 
     private HttpClient GetClient(
-        ScopeCheckMode mode,
+        bool enforce,
         Mock<IPDP>? pdp = null,
         bool withApiScopes = false,
         string? syncAdapterScope = null
@@ -279,9 +243,8 @@ public class ScopeCheckTests : IAsyncLifetime
                 services.AddSingleton(new Mock<IMessageBus>().Object);
                 services.PostConfigure<GeneralSettings>(settings =>
                 {
-                    settings.InstanceBuiltInScopeCheck = mode;
-                    settings.InstanceAppScopeCheck = mode;
-                    settings.MessageboxSyncAdapterScopeCheck = mode;
+                    settings.EnforceInstanceBuiltInScopes = enforce;
+                    settings.EnforceInstanceAppScopes = enforce;
                     if (syncAdapterScope is not null)
                     {
                         settings.InstanceSyncAdapterScope = syncAdapterScope;

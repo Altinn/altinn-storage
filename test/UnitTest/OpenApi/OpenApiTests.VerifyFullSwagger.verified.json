@@ -3437,12 +3437,6 @@
               }
             }
           }
-        },
-        "x-altinn-scopes": {
-          "access": "read",
-          "required": [
-            "altinn:storage/instances.syncadapter"
-          ]
         }
       }
     },
@@ -3523,12 +3517,6 @@
               }
             }
           }
-        },
-        "x-altinn-scopes": {
-          "access": "read",
-          "required": [
-            "altinn:storage/instances.syncadapter"
-          ]
         }
       },
       "delete": {
@@ -3627,12 +3615,6 @@
               }
             }
           }
-        },
-        "x-altinn-scopes": {
-          "access": "write",
-          "required": [
-            "altinn:storage/instances.syncadapter"
-          ]
         }
       }
     },
@@ -3714,12 +3696,6 @@
               }
             }
           }
-        },
-        "x-altinn-scopes": {
-          "access": "read",
-          "required": [
-            "altinn:storage/instances.syncadapter"
-          ]
         }
       }
     },
@@ -3812,12 +3788,6 @@
               }
             }
           }
-        },
-        "x-altinn-scopes": {
-          "access": "write",
-          "required": [
-            "altinn:storage/instances.syncadapter"
-          ]
         }
       }
     },

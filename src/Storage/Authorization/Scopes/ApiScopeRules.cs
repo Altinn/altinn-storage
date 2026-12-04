@@ -107,41 +107,40 @@ public static class ApiScopeRules
     /// <param name="isServiceOwner">Whether the token has the <c>urn:altinn:org</c> claim.</param>
     /// <param name="access">The scope level the endpoint requires.</param>
     /// <param name="application">The app, or null when it is unknown.</param>
-    /// <param name="builtInMode">The setting for the built-in scopes.</param>
-    /// <param name="appMode">The setting for the scopes apps define.</param>
+    /// <param name="enforceBuiltIn">Whether a missing built-in scope refuses the request.</param>
+    /// <param name="enforceApp">Whether a missing scope that the app defines refuses the request.</param>
     /// <param name="syncAdapterScope">The sync adapter scope.</param>
     public static ScopeDecision Decide(
         IReadOnlySet<string> scopes,
         bool isServiceOwner,
         ScopeAccess access,
         Application? application,
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode,
+        bool enforceBuiltIn,
+        bool enforceApp,
         string syncAdapterScope
     )
     {
         if (!string.IsNullOrEmpty(syncAdapterScope) && scopes.Contains(syncAdapterScope))
         {
-            return new(ScopeCheckOutcome.SyncAdapter, access, builtInMode);
+            return new(ScopeCheckOutcome.SyncAdapter, access, enforceBuiltIn);
         }
 
-        ApiScopesConfiguration? appScopes =
-            appMode == ScopeCheckMode.Off ? null : application?.ApiScopes;
+        ApiScopesConfiguration? appScopes = application?.ApiScopes;
 
         ScopeDecision decision = isServiceOwner
-            ? DecideServiceOwner(scopes, access, application, appScopes, builtInMode, appMode)
-            : DecideUser(scopes, access, application, appScopes, builtInMode, appMode);
+            ? DecideServiceOwner(scopes, access, application, appScopes, enforceBuiltIn, enforceApp)
+            : DecideUser(scopes, access, application, appScopes, enforceBuiltIn, enforceApp);
 
         // An app's own scopes must never give weaker protection than the built-in scopes. When the
-        // app-defined check does not refuse, a token that also fails the built-in rule is governed by the
-        // stricter of the two modes.
+        // app-defined check is not enforced, a token that also fails the built-in rule is refused when the
+        // built-in check is enforced.
         if (
             decision.Outcome == ScopeCheckOutcome.MissingApp
-            && appMode != ScopeCheckMode.Enforce
+            && !enforceApp
             && !HasBuiltInScope(scopes, isServiceOwner, access)
         )
         {
-            return decision with { Mode = builtInMode > appMode ? builtInMode : appMode };
+            return decision with { Enforced = enforceBuiltIn };
         }
 
         return decision;
@@ -169,26 +168,26 @@ public static class ApiScopeRules
         ScopeAccess access,
         Application? application,
         ApiScopesConfiguration? appScopes,
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode
+        bool enforceBuiltIn,
+        bool enforceApp
     )
     {
         string builtIn =
             access == ScopeAccess.Read ? ServiceOwnerInstancesRead : ServiceOwnerInstancesWrite;
         if (scopes.Contains(builtIn))
         {
-            return new(ScopeCheckOutcome.OkServiceOwnerBuiltIn, access, builtInMode);
+            return new(ScopeCheckOutcome.OkServiceOwnerBuiltIn, access, enforceBuiltIn);
         }
 
         string? appScope = AppScope(appScopes?.ServiceOwners, access, application);
         if (appScope is null)
         {
-            return new(ScopeCheckOutcome.MissingBuiltIn, access, builtInMode);
+            return new(ScopeCheckOutcome.MissingBuiltIn, access, enforceBuiltIn);
         }
 
         return scopes.Contains(appScope)
-            ? new(ScopeCheckOutcome.OkServiceOwnerApp, access, appMode)
-            : new(ScopeCheckOutcome.MissingApp, access, appMode);
+            ? new(ScopeCheckOutcome.OkServiceOwnerApp, access, enforceApp)
+            : new(ScopeCheckOutcome.MissingApp, access, enforceApp);
     }
 
     private static ScopeDecision DecideUser(
@@ -196,23 +195,23 @@ public static class ApiScopeRules
         ScopeAccess access,
         Application? application,
         ApiScopesConfiguration? appScopes,
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode
+        bool enforceBuiltIn,
+        bool enforceApp
     )
     {
         string? appScope = AppScope(appScopes?.Users, access, application);
-        ScopeCheckMode mode = appScope is null ? builtInMode : appMode;
+        bool enforced = appScope is null ? enforceBuiltIn : enforceApp;
         string required = appScope ?? (access == ScopeAccess.Read ? InstancesRead : InstancesWrite);
 
         if (scopes.Contains(PortalEndUser) || scopes.Contains(required))
         {
-            return new(ScopeCheckOutcome.Ok, access, mode);
+            return new(ScopeCheckOutcome.Ok, access, enforced);
         }
 
         return new(
             appScope is null ? ScopeCheckOutcome.MissingBuiltIn : ScopeCheckOutcome.MissingApp,
             access,
-            mode
+            enforced
         );
     }
 

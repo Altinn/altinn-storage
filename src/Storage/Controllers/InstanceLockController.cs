@@ -215,8 +215,8 @@ public class InstanceLockController(
     }
 
     /// <summary>
-    /// The lock endpoints require the instance to belong to the route's party, whatever the mode of the
-    /// party check in <see cref="IAuthorization.GetInstanceForOwnAuthorization"/>.
+    /// The lock endpoints require the instance to belong to the route's party, also when the
+    /// party check in <see cref="IAuthorization.GetInstanceForOwnAuthorization"/> is not enforced.
     /// An instance of another party is answered as missing.
     /// </summary>
     private static ProblemDetails? AuthorizeRouteParty(

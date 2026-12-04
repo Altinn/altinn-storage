@@ -29,12 +29,11 @@ internal static partial class ScopeCheckTelemetry
     private static readonly object _recordedKey = new();
 
     /// <summary>
-    /// Adds the decision to the request metric, unless the decision's mode is off or the request already
-    /// has a decision. An endpoint that authorizes several times records its first decision only.
+    /// Adds the decision to the request metric, unless the request already has a decision. An endpoint that authorizes several times records its first decision only.
     /// </summary>
     internal static void Record(HttpContext httpContext, ScopeDecision decision)
     {
-        if (!decision.IsObserved || !httpContext.Items.TryAdd(_recordedKey, decision))
+        if (!httpContext.Items.TryAdd(_recordedKey, decision))
         {
             return;
         }
@@ -64,7 +63,7 @@ internal static partial class ScopeCheckTelemetry
         LogMissingScope(
             logger,
             decision.OutcomeTag,
-            decision.Mode,
+            decision.Enforced,
             decision.AccessTag,
             httpContext.GetEndpoint()?.DisplayName,
             appId,
@@ -116,12 +115,12 @@ internal static partial class ScopeCheckTelemetry
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "API scope check {Outcome} in mode {Mode} for {Access} on {Endpoint}. App: {AppId}, client: {ClientId}, consumer: {ConsumerId}, caller: {CallerType}, scopes: {Scopes}"
+        Message = "API scope check {Outcome} (enforced: {Enforced}) for {Access} on {Endpoint}. App: {AppId}, client: {ClientId}, consumer: {ConsumerId}, caller: {CallerType}, scopes: {Scopes}"
     )]
     private static partial void LogMissingScope(
         ILogger logger,
         string outcome,
-        ScopeCheckMode mode,
+        bool enforced,
         string access,
         string? endpoint,
         string? appId,

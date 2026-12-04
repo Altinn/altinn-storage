@@ -243,9 +243,7 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
         services.AddOpenTelemetry().UseOtlpExporter();
     }
 
-    services
-        .AddControllersWithViews(options => options.Filters.Add<RequireScopeFilter>())
-        .AddNewtonsoftJson();
+    services.AddControllersWithViews().AddNewtonsoftJson();
     services.AddProblemDetails();
     services.AddMemoryCache();
     services.AddHealthChecks().AddCheck<HealthCheck>("storage_health_check");

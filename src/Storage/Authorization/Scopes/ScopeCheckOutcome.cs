@@ -34,9 +34,4 @@ public enum ScopeCheckOutcome
     /// The caller lacks the scope the app defines.
     /// </summary>
     MissingApp,
-
-    /// <summary>
-    /// The caller lacks the sync adapter scope that a messagebox endpoint requires.
-    /// </summary>
-    MissingSyncAdapter,
 }

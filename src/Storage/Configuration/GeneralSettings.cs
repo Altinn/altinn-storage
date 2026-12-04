@@ -127,20 +127,16 @@ public class GeneralSettings
     public int FileScanReadUrlLifetimeSeconds { get; set; } = 300;
 
     /// <summary>
-    /// Gets or sets how the built-in API scopes are checked on instance endpoints: <c>altinn:instances.*</c>
+    /// Gets or sets whether the built-in API scopes are enforced on instance endpoints: <c>altinn:instances.*</c>
     /// for users, <c>altinn:serviceowner/instances.*</c> for service owners. It also governs the check that an
-    /// instance belongs to the party in the route.
+    /// instance belongs to the party in the route. When false, a missing scope or another party is only
+    /// recorded on the request metric and logged.
     /// </summary>
-    public ScopeCheckMode InstanceBuiltInScopeCheck { get; set; } = ScopeCheckMode.Off;
+    public bool EnforceInstanceBuiltInScopes { get; set; }
 
     /// <summary>
-    /// Gets or sets how the API scopes that apps define in <c>apiScopes</c> are checked on instance endpoints.
-    /// When off, the apps' own scopes are ignored and the built-in scopes apply.
+    /// Gets or sets whether the API scopes that apps define in <c>apiScopes</c> are enforced on instance
+    /// endpoints. When false, a missing scope is only recorded on the request metric and logged.
     /// </summary>
-    public ScopeCheckMode InstanceAppScopeCheck { get; set; } = ScopeCheckMode.Off;
-
-    /// <summary>
-    /// Gets or sets how the sync adapter scope that the messagebox endpoints require is checked.
-    /// </summary>
-    public ScopeCheckMode MessageboxSyncAdapterScopeCheck { get; set; } = ScopeCheckMode.Off;
+    public bool EnforceInstanceAppScopes { get; set; }
 }

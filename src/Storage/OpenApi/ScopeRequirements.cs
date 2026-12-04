@@ -9,7 +9,7 @@ namespace Altinn.Platform.Storage.OpenApi;
 
 /// <summary>
 /// Documents the API scopes an operation requires in the <c>x-altinn-scopes</c> extension, from its
-/// <see cref="InstanceScopeAccessAttribute"/> or <see cref="RequireScopeAttribute"/>.
+/// <see cref="InstanceScopeAccessAttribute"/>.
 /// </summary>
 internal sealed class ScopeRequirements : IOperationFilter
 {
@@ -22,20 +22,14 @@ internal sealed class ScopeRequirements : IOperationFilter
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
         IList<object> metadata = context.ApiDescription.ActionDescriptor.EndpointMetadata;
-        JsonObject? requirement =
-            metadata.OfType<InstanceScopeAccessAttribute>().LastOrDefault() is { } instanceScope
-                ? Describe(instanceScope.Access)
-            : metadata.OfType<RequireScopeAttribute>().LastOrDefault() is { } fixedScope
-                ? new JsonObject
-                {
-                    ["access"] = AccessName(fixedScope.Access),
-                    ["required"] = new JsonArray(fixedScope.Scope),
-                }
-            : null;
-        if (requirement is null)
+        if (
+            metadata.OfType<InstanceScopeAccessAttribute>().LastOrDefault() is not { } instanceScope
+        )
         {
             return;
         }
+
+        JsonObject requirement = Describe(instanceScope.Access);
 
         operation.Extensions ??= new Dictionary<string, IOpenApiExtension>();
         operation.Extensions[ExtensionName] = new JsonNodeExtension(requirement);

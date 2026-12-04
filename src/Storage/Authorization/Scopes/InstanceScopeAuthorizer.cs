@@ -32,20 +32,16 @@ public sealed partial class InstanceScopeAuthorizer(
 {
     private readonly GeneralSettings _settings = settings.Value;
 
-    private ScopeCheckMode BuiltInMode => _settings.InstanceBuiltInScopeCheck;
+    private bool EnforceBuiltIn => _settings.EnforceInstanceBuiltInScopes;
 
-    private ScopeCheckMode AppMode => _settings.InstanceAppScopeCheck;
+    private bool EnforceApp => _settings.EnforceInstanceAppScopes;
 
     private string SyncAdapterScope => _settings.InstanceSyncAdapterScope ?? string.Empty;
 
     /// <inheritdoc/>
     public InstanceInternal? CheckParty(InstanceInternal? instance, int instanceOwnerPartyId)
     {
-        if (
-            instance is null
-            || BuiltInMode == ScopeCheckMode.Off
-            || instance.InstanceOwner?.PartyId == instanceOwnerPartyId.ToString()
-        )
+        if (instance is null || instance.InstanceOwner?.PartyId == instanceOwnerPartyId.ToString())
         {
             return instance;
         }
@@ -55,11 +51,11 @@ public sealed partial class InstanceScopeAuthorizer(
             instance.Id,
             instance.InstanceOwner?.PartyId,
             instanceOwnerPartyId,
-            BuiltInMode,
+            EnforceBuiltIn,
             GetHttpContext().GetEndpoint()?.DisplayName
         );
 
-        return BuiltInMode == ScopeCheckMode.Enforce ? null : instance;
+        return EnforceBuiltIn ? null : instance;
     }
 
     /// <inheritdoc/>
@@ -69,7 +65,7 @@ public sealed partial class InstanceScopeAuthorizer(
     )
     {
         HttpContext httpContext = GetHttpContext();
-        if (IsOff() || GetRequiredAccess(httpContext) is not { } access)
+        if (GetRequiredAccess(httpContext) is not { } access)
         {
             return null;
         }
@@ -87,7 +83,7 @@ public sealed partial class InstanceScopeAuthorizer(
     )
     {
         HttpContext httpContext = GetHttpContext();
-        if (IsOff() || GetRequiredAccess(httpContext) is not { } access)
+        if (GetRequiredAccess(httpContext) is not { } access)
         {
             return null;
         }
@@ -105,8 +101,7 @@ public sealed partial class InstanceScopeAuthorizer(
         HttpContext httpContext = GetHttpContext();
         ClaimsPrincipal user = httpContext.User;
         if (
-            AppMode == ScopeCheckMode.Off
-            || instances.Count == 0
+            instances.Count == 0
             || GetRequiredAccess(httpContext) is not { } access
             || user.GetOrg() is not null
         )
@@ -134,8 +129,6 @@ public sealed partial class InstanceScopeAuthorizer(
             : instances.Where(i => !refusedApps.Contains(i.AppId)).ToList();
     }
 
-    private bool IsOff() => BuiltInMode == ScopeCheckMode.Off && AppMode == ScopeCheckMode.Off;
-
     private ScopeDecision Decide(
         ClaimsPrincipal user,
         ScopeAccess access,
@@ -146,15 +139,15 @@ public sealed partial class InstanceScopeAuthorizer(
             user.GetOrg() is not null,
             access,
             application,
-            BuiltInMode,
-            AppMode,
+            EnforceBuiltIn,
+            EnforceApp,
             SyncAdapterScope
         );
 
     private ProblemDetails? Apply(HttpContext httpContext, ScopeDecision decision, string? appId)
     {
         ScopeCheckTelemetry.Record(httpContext, decision);
-        if (decision.IsObserved && decision.IsMissing)
+        if (decision.IsMissing)
         {
             ScopeCheckTelemetry.LogMissingScope(logger, httpContext, decision, appId);
         }
@@ -167,8 +160,7 @@ public sealed partial class InstanceScopeAuthorizer(
         CancellationToken cancellationToken
     )
     {
-        // The app's own scopes are ignored when the app-defined check is off.
-        if (AppMode == ScopeCheckMode.Off || string.IsNullOrEmpty(appId))
+        if (string.IsNullOrEmpty(appId))
         {
             return null;
         }
@@ -183,12 +175,11 @@ public sealed partial class InstanceScopeAuthorizer(
         {
             return await applicationRepository.FindOne(appId, parts[0], cancellationToken);
         }
-        catch (Exception e)
-            when (e is not OperationCanceledException && AppMode != ScopeCheckMode.Enforce)
+        catch (Exception e) when (e is not OperationCanceledException && !EnforceApp)
         {
             // Without enforcement, the app's own scopes cannot refuse the request, so a failure to load them
             // must not fail it either. The built-in rules apply instead.
-            LogApplicationLoadFailed(logger, e, appId, AppMode);
+            LogApplicationLoadFailed(logger, e, appId);
             return null;
         }
     }
@@ -198,7 +189,7 @@ public sealed partial class InstanceScopeAuthorizer(
         ?? throw new InvalidOperationException("API scopes are checked only within a request.");
 
     /// <summary>
-    /// The scope level the endpoint declares, or null when the endpoint has a fixed scope or is excluded.
+    /// The scope level the endpoint declares, or null when the endpoint is excluded.
     /// </summary>
     private static ScopeAccess? GetRequiredAccess(HttpContext httpContext)
     {
@@ -209,10 +200,7 @@ public sealed partial class InstanceScopeAuthorizer(
             return attribute.Access;
         }
 
-        if (
-            metadata?.GetMetadata<RequireScopeAttribute>() is not null
-            || metadata?.GetMetadata<ExcludeFromScopeCheckAttribute>() is not null
-        )
+        if (metadata?.GetMetadata<ExcludeFromScopeCheckAttribute>() is not null)
         {
             return null;
         }
@@ -224,25 +212,24 @@ public sealed partial class InstanceScopeAuthorizer(
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "Could not load the app metadata of {AppId} to check its API scopes; the built-in scope rules apply. App scope mode: {Mode}"
+        Message = "Could not load the app metadata of {AppId} to check its API scopes; the built-in scope rules apply"
     )]
     private static partial void LogApplicationLoadFailed(
         ILogger logger,
         Exception exception,
-        string appId,
-        ScopeCheckMode mode
+        string appId
     );
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Instance {InstanceGuid} belongs to party {InstancePartyId}, not to the party {RoutePartyId} in the route of {Endpoint}. Mode: {Mode}"
+        Message = "Instance {InstanceGuid} belongs to party {InstancePartyId}, not to the party {RoutePartyId} in the route of {Endpoint}. Enforced: {Enforced}"
     )]
     private static partial void LogPartyMismatch(
         ILogger logger,
         Guid instanceGuid,
         string? instancePartyId,
         int routePartyId,
-        ScopeCheckMode mode,
+        bool enforced,
         string? endpoint
     );
 }

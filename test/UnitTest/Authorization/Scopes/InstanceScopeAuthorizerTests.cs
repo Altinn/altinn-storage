@@ -25,18 +25,18 @@ public class InstanceScopeAuthorizerTests
     private const string AppWithoutScopes = "ttd/no-scopes";
 
     [Theory]
-    [InlineData(ScopeCheckMode.Observe, ScopeCheckMode.Observe)]
-    [InlineData(ScopeCheckMode.Off, ScopeCheckMode.Observe)]
-    [InlineData(ScopeCheckMode.Observe, ScopeCheckMode.Off)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
     public async Task AuthorizeInstance_EndpointWithoutScopeAttribute_FailsClosed(
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode
+        bool enforceBuiltIn,
+        bool enforceApp
     )
     {
         (InstanceScopeAuthorizer sut, _) = Create(
-            builtInMode,
+            enforceBuiltIn,
             endpointMetadata: [],
-            appMode: appMode
+            enforceApp: enforceApp
         );
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -45,25 +45,11 @@ public class InstanceScopeAuthorizerTests
     }
 
     [Fact]
-    public async Task AuthorizeInstance_EndpointWithoutScopeAttribute_PassesWhenEveryModeIsOff()
-    {
-        (InstanceScopeAuthorizer sut, _) = Create(ScopeCheckMode.Off, endpointMetadata: []);
-
-        Assert.Null(
-            await sut.AuthorizeInstance(CreateInstance(AppWithoutScopes), CancellationToken.None)
-        );
-        Assert.Null(await sut.AuthorizeApplication(AppWithoutScopes, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task AuthorizeInstance_FixedScopeEndpoint_IsLeftToTheFilter()
+    public async Task AuthorizeInstance_ExcludedEndpoint_IsNotChecked()
     {
         (InstanceScopeAuthorizer sut, HttpContext httpContext) = Create(
-            ScopeCheckMode.Enforce,
-            endpointMetadata:
-            [
-                new RequireScopeAttribute(ApiScopeRules.SyncAdapter, ScopeAccess.Read),
-            ]
+            true,
+            endpointMetadata: [new ExcludeFromScopeCheckAttribute("test")]
         );
 
         ProblemDetails? problem = await sut.AuthorizeInstance(
@@ -76,15 +62,14 @@ public class InstanceScopeAuthorizerTests
     }
 
     [Theory]
-    [InlineData(ScopeCheckMode.Enforce, true)]
-    [InlineData(ScopeCheckMode.Observe, false)]
-    [InlineData(ScopeCheckMode.Off, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
     public async Task AuthorizeInstance_MissingScope_RefusedOnlyWhenEnforced(
-        ScopeCheckMode mode,
+        bool enforce,
         bool refused
     )
     {
-        (InstanceScopeAuthorizer sut, HttpContext httpContext) = Create(mode);
+        (InstanceScopeAuthorizer sut, HttpContext httpContext) = Create(enforce);
 
         ProblemDetails? problem = await sut.AuthorizeInstance(
             CreateInstance(AppWithoutScopes),
@@ -101,37 +86,25 @@ public class InstanceScopeAuthorizerTests
         List<KeyValuePair<string, object?>> tags = httpContext
             .Features.Get<IHttpMetricsTagsFeature>()!
             .Tags.ToList();
-        if (mode == ScopeCheckMode.Off)
-        {
-            Assert.Empty(tags);
-        }
-        else
-        {
-            Assert.Contains(new("scope_check", "missing_builtin"), tags);
-            Assert.Contains(new("scope_access", "read"), tags);
-        }
+        Assert.Contains(new("scope_check", "missing_builtin"), tags);
+        Assert.Contains(new("scope_access", "read"), tags);
     }
 
     [Theory]
-    [InlineData(ScopeCheckMode.Observe, ScopeCheckMode.Observe, null, "ok")]
-    [InlineData(ScopeCheckMode.Enforce, ScopeCheckMode.Observe, null, "ok")]
-    [InlineData(
-        ScopeCheckMode.Enforce,
-        ScopeCheckMode.Observe,
-        "altinn:something",
-        "missing_builtin"
-    )]
+    [InlineData(false, false, null, "ok")]
+    [InlineData(true, false, null, "ok")]
+    [InlineData(true, false, "altinn:something", "missing_builtin")]
     public async Task AuthorizeInstance_AppLoadFails_AppliesBuiltInRulesUnlessAppScopesAreEnforced(
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode,
+        bool enforceBuiltIn,
+        bool enforceApp,
         string? scopes,
         string expectedOutcome
     )
     {
         (InstanceScopeAuthorizer sut, HttpContext httpContext) = Create(
-            builtInMode,
+            enforceBuiltIn,
             scopes: scopes ?? ApiScopeRules.InstancesRead,
-            appMode: appMode,
+            enforceApp: enforceApp,
             applicationLoadFailure: new InvalidOperationException("database down")
         );
 
@@ -140,10 +113,7 @@ public class InstanceScopeAuthorizerTests
             CancellationToken.None
         );
 
-        Assert.Equal(
-            builtInMode == ScopeCheckMode.Enforce && scopes is not null,
-            problem is not null
-        );
+        Assert.Equal(enforceBuiltIn && scopes is not null, problem is not null);
         Assert.Contains(
             new("scope_check", expectedOutcome),
             httpContext.Features.Get<IHttpMetricsTagsFeature>()!.Tags
@@ -154,9 +124,9 @@ public class InstanceScopeAuthorizerTests
     public async Task AuthorizeInstance_AppLoadFailsWhenAppScopesAreEnforced_Throws()
     {
         (InstanceScopeAuthorizer sut, _) = Create(
-            ScopeCheckMode.Observe,
+            false,
             scopes: ApiScopeRules.InstancesRead,
-            appMode: ScopeCheckMode.Enforce,
+            enforceApp: true,
             applicationLoadFailure: new InvalidOperationException("database down")
         );
 
@@ -169,7 +139,7 @@ public class InstanceScopeAuthorizerTests
     public async Task AuthorizeInstance_AppLoadCancelled_Throws()
     {
         (InstanceScopeAuthorizer sut, _) = Create(
-            ScopeCheckMode.Observe,
+            false,
             scopes: ApiScopeRules.InstancesRead,
             applicationLoadFailure: new OperationCanceledException()
         );
@@ -183,7 +153,7 @@ public class InstanceScopeAuthorizerTests
     public async Task AuthorizeInstance_SeveralChecks_RecordsTheFirstDecisionOnly()
     {
         (InstanceScopeAuthorizer sut, HttpContext httpContext) = Create(
-            ScopeCheckMode.Observe,
+            false,
             scopes: ApiScopeRules.InstancesRead
         );
 
@@ -198,15 +168,14 @@ public class InstanceScopeAuthorizerTests
     }
 
     [Theory]
-    [InlineData(ScopeCheckMode.Enforce, 1)]
-    [InlineData(ScopeCheckMode.Observe, 2)]
-    [InlineData(ScopeCheckMode.Off, 2)]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
     public async Task FilterByAppScopes_RemovesAppsWhoseOwnScopesTheTokenLacks(
-        ScopeCheckMode mode,
+        bool enforce,
         int expectedCount
     )
     {
-        (InstanceScopeAuthorizer sut, _) = Create(mode, scopes: ApiScopeRules.InstancesRead);
+        (InstanceScopeAuthorizer sut, _) = Create(enforce, scopes: ApiScopeRules.InstancesRead);
 
         List<InstanceInternal> result = await sut.FilterByAppScopes(
             [CreateInstance(AppWithoutScopes), CreateInstance(AppWithScopes)],
@@ -218,19 +187,12 @@ public class InstanceScopeAuthorizerTests
     }
 
     [Theory]
-    [InlineData(ScopeCheckMode.Enforce, false)]
-    [InlineData(ScopeCheckMode.Observe, true)]
-    [InlineData(ScopeCheckMode.Off, true)]
-    public void CheckParty_OtherParty_TreatedAsMissingOnlyWhenEnforced(
-        ScopeCheckMode mode,
-        bool kept
-    )
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void CheckParty_OtherParty_TreatedAsMissingOnlyWhenEnforced(bool enforce, bool kept)
     {
-        // Only the built-in mode governs the party check, so the app mode is set differently.
-        (InstanceScopeAuthorizer sut, _) = Create(
-            mode,
-            appMode: mode == ScopeCheckMode.Enforce ? ScopeCheckMode.Off : ScopeCheckMode.Enforce
-        );
+        // Only the built-in setting governs the party check, so the app setting is the opposite.
+        (InstanceScopeAuthorizer sut, _) = Create(enforce, enforceApp: !enforce);
         InstanceInternal instance = CreateInstance(AppWithoutScopes);
 
         Assert.Equal(kept, sut.CheckParty(instance, 2000) is not null);
@@ -238,10 +200,10 @@ public class InstanceScopeAuthorizerTests
     }
 
     private static (InstanceScopeAuthorizer Sut, HttpContext HttpContext) Create(
-        ScopeCheckMode mode,
+        bool enforce,
         string scopes = "altinn:something",
         object[]? endpointMetadata = null,
-        ScopeCheckMode? appMode = null,
+        bool? enforceApp = null,
         Exception? applicationLoadFailure = null
     )
     {
@@ -301,8 +263,8 @@ public class InstanceScopeAuthorizerTests
             Options.Create(
                 new GeneralSettings
                 {
-                    InstanceBuiltInScopeCheck = mode,
-                    InstanceAppScopeCheck = appMode ?? mode,
+                    EnforceInstanceBuiltInScopes = enforce,
+                    EnforceInstanceAppScopes = enforceApp ?? enforce,
                     InstanceSyncAdapterScope = ApiScopeRules.SyncAdapter,
                 }
             ),

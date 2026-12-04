@@ -1,35 +1,29 @@
 namespace Altinn.Platform.Storage.Authorization.Scopes;
 
 /// <summary>
-/// A scope decision and the mode that governs it.
+/// A scope decision and whether it is enforced.
 /// </summary>
 /// <param name="Outcome">What the check found.</param>
 /// <param name="Access">The scope level the endpoint requires.</param>
-/// <param name="Mode">The setting that governs this kind of requirement.</param>
+/// <param name="Enforced">
+/// Whether a missing scope refuses the request. When it does not, the decision is only recorded and logged.
+/// </param>
 public readonly record struct ScopeDecision(
     ScopeCheckOutcome Outcome,
     ScopeAccess Access,
-    ScopeCheckMode Mode
+    bool Enforced
 )
 {
     /// <summary>
     /// Whether the token lacks the required scope.
     /// </summary>
     public bool IsMissing =>
-        Outcome
-            is ScopeCheckOutcome.MissingBuiltIn
-                or ScopeCheckOutcome.MissingApp
-                or ScopeCheckOutcome.MissingSyncAdapter;
+        Outcome is ScopeCheckOutcome.MissingBuiltIn or ScopeCheckOutcome.MissingApp;
 
     /// <summary>
     /// Whether the request is refused.
     /// </summary>
-    public bool Refuses => IsMissing && Mode == ScopeCheckMode.Enforce;
-
-    /// <summary>
-    /// Whether the decision is recorded and, when the scope is missing, logged.
-    /// </summary>
-    public bool IsObserved => Mode != ScopeCheckMode.Off;
+    public bool Refuses => IsMissing && Enforced;
 
     /// <summary>
     /// The value of the <c>scope_check</c> tag.
@@ -43,7 +37,6 @@ public readonly record struct ScopeDecision(
             ScopeCheckOutcome.SyncAdapter => "sync_adapter",
             ScopeCheckOutcome.MissingBuiltIn => "missing_builtin",
             ScopeCheckOutcome.MissingApp => "missing_app",
-            ScopeCheckOutcome.MissingSyncAdapter => "missing_syncadapter",
             _ => "unknown",
         };
 

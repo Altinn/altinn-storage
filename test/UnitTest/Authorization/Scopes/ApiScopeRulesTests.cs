@@ -45,7 +45,7 @@ public class ApiScopeRulesTests
 
     /// <summary>
     /// Caller type × app with/without apiScopes × token scope, with the expected outcome. Each row runs
-    /// for Read and Write, and in Observe and Enforce.
+    /// for Read and Write, enforced and not enforced.
     /// </summary>
     public static TheoryData<Caller, bool, TokenScope, ScopeCheckOutcome> Table()
     {
@@ -91,9 +91,7 @@ public class ApiScopeRulesTests
     {
         foreach (ScopeAccess access in new[] { ScopeAccess.Read, ScopeAccess.Write })
         {
-            foreach (
-                ScopeCheckMode mode in new[] { ScopeCheckMode.Observe, ScopeCheckMode.Enforce }
-            )
+            foreach (bool enforce in new[] { false, true })
             {
                 ClaimsPrincipal user = CreateUser(caller, ScopeFor(caller, tokenScope, access));
                 ScopeDecision decision = ApiScopeRules.Decide(
@@ -101,16 +99,16 @@ public class ApiScopeRulesTests
                     caller == Caller.ServiceOwner,
                     access,
                     CreateApp(appHasApiScopes),
-                    mode,
-                    mode,
+                    enforce,
+                    enforce,
                     ApiScopeRules.SyncAdapter
                 );
 
                 Assert.Equal(expected, decision.Outcome);
                 Assert.Equal(access, decision.Access);
-                Assert.Equal(mode, decision.Mode);
+                Assert.Equal(enforce, decision.Enforced);
                 Assert.Equal(
-                    mode == ScopeCheckMode.Enforce
+                    enforce
                         && expected
                             is ScopeCheckOutcome.MissingBuiltIn
                                 or ScopeCheckOutcome.MissingApp,
@@ -121,78 +119,37 @@ public class ApiScopeRulesTests
     }
 
     /// <summary>
-    /// Mixed modes on an app with its own scopes: built-in mode, app mode, caller, token scope, the expected
-    /// outcome and mode, and whether the request is refused. Each row runs for Read and Write.
+    /// Only one of the checks enforced, on an app with its own scopes: whether the built-in and the app
+    /// scopes are enforced, caller, token scope, the expected outcome, whether it is enforced, and whether
+    /// the request is refused. Each row runs for Read and Write.
     /// </summary>
     public static TheoryData<
-        ScopeCheckMode,
-        ScopeCheckMode,
+        bool,
+        bool,
         Caller,
         TokenScope,
         ScopeCheckOutcome,
-        ScopeCheckMode,
+        bool,
         bool
-    > MixedModes()
+    > MixedEnforcement()
     {
-        const ScopeCheckMode Off = ScopeCheckMode.Off;
-        const ScopeCheckMode Observe = ScopeCheckMode.Observe;
-        const ScopeCheckMode Enforce = ScopeCheckMode.Enforce;
+        const bool Enforce = true;
+        const bool Observe = false;
         const ScopeCheckOutcome Missing = ScopeCheckOutcome.MissingApp;
 
-        TheoryData<
-            ScopeCheckMode,
-            ScopeCheckMode,
-            Caller,
-            TokenScope,
-            ScopeCheckOutcome,
-            ScopeCheckMode,
-            bool
-        > data = new();
+        TheoryData<bool, bool, Caller, TokenScope, ScopeCheckOutcome, bool, bool> data = new();
         Caller user = Caller.User;
-        // Built-in Enforce, app Observe or Off.
+        // Built-in enforced, app observed.
         data.Add(Enforce, Observe, user, TokenScope.Wrong, Missing, Enforce, true);
         data.Add(Enforce, Observe, user, TokenScope.BuiltIn, Missing, Observe, false);
         data.Add(Enforce, Observe, user, TokenScope.BuiltInOtherLevel, Missing, Enforce, true);
         data.Add(Enforce, Observe, user, TokenScope.Portal, ScopeCheckOutcome.Ok, Observe, false);
         data.Add(Enforce, Observe, user, TokenScope.App, ScopeCheckOutcome.Ok, Observe, false);
-        data.Add(
-            Enforce,
-            Off,
-            user,
-            TokenScope.Wrong,
-            ScopeCheckOutcome.MissingBuiltIn,
-            Enforce,
-            true
-        );
-        data.Add(Enforce, Off, user, TokenScope.BuiltIn, ScopeCheckOutcome.Ok, Enforce, false);
-        data.Add(
-            Enforce,
-            Off,
-            user,
-            TokenScope.App,
-            ScopeCheckOutcome.MissingBuiltIn,
-            Enforce,
-            true
-        );
 
-        // App Enforce, built-in Observe or Off.
+        // App enforced, built-in observed.
         data.Add(Observe, Enforce, user, TokenScope.Wrong, Missing, Enforce, true);
         data.Add(Observe, Enforce, user, TokenScope.BuiltIn, Missing, Enforce, true);
         data.Add(Observe, Enforce, user, TokenScope.App, ScopeCheckOutcome.Ok, Enforce, false);
-        data.Add(Off, Enforce, user, TokenScope.Wrong, Missing, Enforce, true);
-        data.Add(Off, Enforce, user, TokenScope.BuiltIn, Missing, Enforce, true);
-
-        // Built-in Observe, app Off or Observe never refuse.
-        data.Add(
-            Observe,
-            Off,
-            user,
-            TokenScope.Wrong,
-            ScopeCheckOutcome.MissingBuiltIn,
-            Observe,
-            false
-        );
-        data.Add(Off, Observe, user, TokenScope.Wrong, Missing, Observe, false);
 
         Caller so = Caller.ServiceOwner;
         data.Add(Enforce, Observe, so, TokenScope.Wrong, Missing, Enforce, true);
@@ -215,28 +172,18 @@ public class ApiScopeRulesTests
             Observe,
             false
         );
-        data.Add(
-            Enforce,
-            Off,
-            so,
-            TokenScope.Wrong,
-            ScopeCheckOutcome.MissingBuiltIn,
-            Enforce,
-            true
-        );
-        data.Add(Enforce, Off, so, TokenScope.App, ScopeCheckOutcome.MissingBuiltIn, Enforce, true);
         data.Add(Observe, Enforce, so, TokenScope.Wrong, Missing, Enforce, true);
         data.Add(
-            Off,
+            Observe,
             Enforce,
             so,
             TokenScope.BuiltIn,
             ScopeCheckOutcome.OkServiceOwnerBuiltIn,
-            Off,
+            Observe,
             false
         );
         data.Add(
-            Off,
+            Observe,
             Enforce,
             so,
             TokenScope.App,
@@ -244,19 +191,18 @@ public class ApiScopeRulesTests
             Enforce,
             false
         );
-        data.Add(Off, Observe, so, TokenScope.Wrong, Missing, Observe, false);
         return data;
     }
 
     [Theory]
-    [MemberData(nameof(MixedModes))]
-    public void Decide_MixedModes_NeverProtectsAppScopesLessThanBuiltIn(
-        ScopeCheckMode builtInMode,
-        ScopeCheckMode appMode,
+    [MemberData(nameof(MixedEnforcement))]
+    public void Decide_MixedEnforcement_NeverProtectsAppScopesLessThanBuiltIn(
+        bool enforceBuiltIn,
+        bool enforceApp,
         Caller caller,
         TokenScope tokenScope,
         ScopeCheckOutcome expectedOutcome,
-        ScopeCheckMode expectedMode,
+        bool expectedEnforced,
         bool expectedRefuses
     )
     {
@@ -268,13 +214,13 @@ public class ApiScopeRulesTests
                 caller == Caller.ServiceOwner,
                 access,
                 CreateApp(true),
-                builtInMode,
-                appMode,
+                enforceBuiltIn,
+                enforceApp,
                 ApiScopeRules.SyncAdapter
             );
 
             Assert.Equal(expectedOutcome, decision.Outcome);
-            Assert.Equal(expectedMode, decision.Mode);
+            Assert.Equal(expectedEnforced, decision.Enforced);
             Assert.Equal(expectedRefuses, decision.Refuses);
         }
     }
@@ -287,8 +233,8 @@ public class ApiScopeRulesTests
             false,
             ScopeAccess.Read,
             CreateApp(true, "app-b"),
-            ScopeCheckMode.Enforce,
-            ScopeCheckMode.Enforce,
+            true,
+            true,
             ApiScopeRules.SyncAdapter
         );
 
@@ -304,30 +250,12 @@ public class ApiScopeRulesTests
             false,
             ScopeAccess.Read,
             null,
-            ScopeCheckMode.Enforce,
-            ScopeCheckMode.Enforce,
+            true,
+            true,
             ApiScopeRules.SyncAdapter
         );
 
         Assert.Equal(ScopeCheckOutcome.MissingBuiltIn, decision.Outcome);
-    }
-
-    [Fact]
-    public void Decide_BuiltInModeOff_NeitherRecordsNorRefuses()
-    {
-        ScopeDecision decision = ApiScopeRules.Decide(
-            new HashSet<string>(),
-            false,
-            ScopeAccess.Write,
-            null,
-            ScopeCheckMode.Off,
-            ScopeCheckMode.Enforce,
-            ApiScopeRules.SyncAdapter
-        );
-
-        Assert.Equal(ScopeCheckOutcome.MissingBuiltIn, decision.Outcome);
-        Assert.False(decision.IsObserved);
-        Assert.False(decision.Refuses);
     }
 
     [Fact]
@@ -344,8 +272,8 @@ public class ApiScopeRulesTests
             false,
             ScopeAccess.Read,
             app,
-            ScopeCheckMode.Enforce,
-            ScopeCheckMode.Enforce,
+            true,
+            true,
             ApiScopeRules.SyncAdapter
         );
 

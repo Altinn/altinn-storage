@@ -103,12 +103,11 @@ public class ScopeAttributeTests
 
         int declarations =
             action.GetCustomAttributes<InstanceScopeAccessAttribute>().Count()
-            + action.GetCustomAttributes<RequireScopeAttribute>().Count()
             + action.GetCustomAttributes<ExcludeFromScopeCheckAttribute>().Count();
 
         Assert.True(
             declarations == 1,
-            $"{actionName} must have exactly one of [InstanceScopeAccess], [RequireScope] and [ExcludeFromScopeCheck], but has {declarations}."
+            $"{actionName} must have exactly one of [InstanceScopeAccess] and [ExcludeFromScopeCheck], but has {declarations}."
         );
     }
 
@@ -160,11 +159,6 @@ public class ScopeAttributeTests
         if (action.GetCustomAttribute<InstanceScopeAccessAttribute>() is { } instanceScope)
         {
             return instanceScope.Access.ToString();
-        }
-
-        if (action.GetCustomAttribute<RequireScopeAttribute>() is { } fixedScope)
-        {
-            return $"{fixedScope.Scope} ({fixedScope.Access})";
         }
 
         return action.GetCustomAttribute<ExcludeFromScopeCheckAttribute>() is { } excluded
