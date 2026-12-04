@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -114,7 +115,7 @@ public class InstanceLockController(
                 lockProblem.Detail = "Not authorized to acquire instance lock.";
             }
 
-            return new ObjectResult(lockProblem);
+            return this.Problem(lockProblem);
         }
 
         var (result, lockToken) = await instanceLockRepository.TryAcquireLock(

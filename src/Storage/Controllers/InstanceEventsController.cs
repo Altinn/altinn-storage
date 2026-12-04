@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Configuration;
+using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -80,7 +81,7 @@ public class InstanceEventsController : ControllerBase
 
         if (!IsRouteInstance(instanceEvent.InstanceId, instanceOwnerPartyId, instanceGuid))
         {
-            return new ObjectResult(
+            return this.Problem(
                 new ProblemDetails
                 {
                     Status = StatusCodes.Status400BadRequest,
@@ -105,7 +106,7 @@ public class InstanceEventsController : ControllerBase
             );
         if (problem is not null)
         {
-            return new ObjectResult(problem);
+            return this.Problem(problem);
         }
 
         InstanceEvent result = await _repository.InsertInstanceEvent(
@@ -156,7 +157,7 @@ public class InstanceEventsController : ControllerBase
         );
         if (problem is not null)
         {
-            return new ObjectResult(problem);
+            return this.Problem(problem);
         }
 
         InstanceEvent theEvent = await _repository.GetOneEvent(instanceGuid, eventGuid);
@@ -234,7 +235,7 @@ public class InstanceEventsController : ControllerBase
         );
         if (problem is not null)
         {
-            return new ObjectResult(problem);
+            return this.Problem(problem);
         }
 
         List<InstanceEvent> instanceEvents = await _repository.ListInstanceEvents(

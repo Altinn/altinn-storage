@@ -92,7 +92,7 @@ public class DataLockController : ControllerBase
 
         if (await _processAuthorizer.AuthorizeDataElementLock(instance) is { } lockProblem)
         {
-            return new ObjectResult(lockProblem);
+            return this.Problem(lockProblem);
         }
 
         DataElementInternal? dataElement = instance.Data.FirstOrDefault(d => d.Id == dataGuid);
@@ -168,7 +168,7 @@ public class DataLockController : ControllerBase
         );
         if (instance == null)
         {
-            return new ObjectResult(AuthorizationProblems.Forbidden());
+            return this.Problem(AuthorizationProblems.Forbidden());
         }
 
         ProblemDetails? unlockProblem = await _authorizationService.AuthorizeAnyOfInstanceActions(
@@ -177,7 +177,7 @@ public class DataLockController : ControllerBase
         );
         if (unlockProblem is not null)
         {
-            return new ObjectResult(unlockProblem);
+            return this.Problem(unlockProblem);
         }
 
         try
