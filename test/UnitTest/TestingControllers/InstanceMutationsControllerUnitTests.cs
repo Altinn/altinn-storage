@@ -3476,11 +3476,10 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
-        Assert.Equal("application/problem+json", conflict.ContentType);
-        ProblemDetails problem = Assert.IsType<ProblemDetails>(conflict.Value);
-        Assert.Equal(StatusCodes.Status409Conflict, problem.Status);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
+        );
         Assert.Equal("process_status_conflict", problem.Type);
         Assert.Equal("Process status conflict", problem.Title);
         Assert.Contains("processing", problem.Detail, StringComparison.Ordinal);
@@ -3524,7 +3523,7 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
         Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
         ProblemDetails problem = Assert.IsType<ProblemDetails>(conflict.Value);
         Assert.Contains(
@@ -4356,7 +4355,7 @@ public class InstanceMutationsControllerUnitTests
 
         if (processStatusConflict)
         {
-            JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+            ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
             ProblemDetails problem = Assert.IsType<ProblemDetails>(conflict.Value);
             Assert.Equal("process_status_conflict", problem.Type);
         }
@@ -5419,7 +5418,7 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
         Assert.Equal("task_binding_conflict", Assert.IsType<ProblemDetails>(conflict.Value).Type);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
         VerifyNoBlobWritten(fixture);
@@ -5482,7 +5481,7 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
         Assert.Equal("task_binding_conflict", Assert.IsType<ProblemDetails>(conflict.Value).Type);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
@@ -5528,7 +5527,7 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
         Assert.Equal("process_status_conflict", Assert.IsType<ProblemDetails>(conflict.Value).Type);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
         VerifyNoBlobWritten(fixture);
@@ -5666,7 +5665,7 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        JsonResult conflict = Assert.IsType<JsonResult>(result.Result);
+        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
         Assert.Equal("task_binding_conflict", Assert.IsType<ProblemDetails>(conflict.Value).Type);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
         VerifyNoBlobWritten(fixture);

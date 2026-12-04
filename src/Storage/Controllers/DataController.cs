@@ -200,7 +200,7 @@ public class DataController : ControllerBase
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: true) is { } conflict)
         {
-            return conflict;
+            return this.Problem(conflict);
         }
 
         DateTime deletedTime = DateTime.UtcNow;
@@ -755,7 +755,7 @@ public class DataController : ControllerBase
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return conflict;
+            return this.Problem(conflict);
         }
 
         DateTime creationTime = DateTime.UtcNow;
@@ -944,7 +944,7 @@ public class DataController : ControllerBase
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return conflict;
+            return this.Problem(conflict);
         }
 
         bool taskBound = dataTypeDefinition.IsTaskBound();
@@ -1292,7 +1292,7 @@ public class DataController : ControllerBase
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return conflict;
+            return this.Problem(conflict);
         }
 
         Dictionary<string, object> propertyList = new()

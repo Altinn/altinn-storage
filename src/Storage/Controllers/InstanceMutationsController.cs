@@ -526,7 +526,7 @@ public class InstanceMutationsController(
             DataType dataType = application.DataTypes.FirstOrDefault(e => e.Id == dataTypeId);
             if (dataType?.GetTaskBindingConflict(instance, isDelete) is { } conflict)
             {
-                return conflict;
+                return this.Problem(conflict);
             }
         }
 
@@ -699,7 +699,7 @@ public class InstanceMutationsController(
             await CleanupStagedBlobs(blobStaging);
             return (
                 null,
-                new JsonResult(
+                this.Problem(
                     new ProblemDetails
                     {
                         Detail = exception.Message,
@@ -708,10 +708,6 @@ public class InstanceMutationsController(
                         Type = "process_status_conflict",
                     }
                 )
-                {
-                    ContentType = "application/problem+json",
-                    StatusCode = StatusCodes.Status409Conflict,
-                }
             );
         }
         catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
