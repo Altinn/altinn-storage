@@ -23,11 +23,6 @@ public static class AuthzConstants
     public const string POLICY_STUDIO_DESIGNER = "StudioDesignerAccess";
 
     /// <summary>
-    /// Policy tag for authorizing correspondence calls to SBL bridge
-    /// </summary>
-    public const string POLICY_CORRESPONDENCE_SBLBRIDGE = "CorrespondenceSblBridge";
-
-    /// <summary>
     /// Policy tag for calls from the file scanner, with a platform access token naming the app <c>file-scan</c>
     /// </summary>
     public const string POLICY_PLATFORM_FILE_SCAN = "PlatformFileScan";
