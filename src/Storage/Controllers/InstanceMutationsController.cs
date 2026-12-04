@@ -51,7 +51,7 @@ public class InstanceMutationsController(
     IOptions<GeneralSettings> generalSettings,
     IAuthorization authorizationService,
     IProcessAuthorizer processAuthorizer
-) : ControllerBase
+) : StorageControllerBase
 {
     private const long _requestSizeLimit = 2000 * 1024 * 1024;
 
@@ -152,7 +152,7 @@ public class InstanceMutationsController(
 
         if (User.GetUserOrOrgNo() is null)
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         (
@@ -219,7 +219,7 @@ public class InstanceMutationsController(
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         StorageVersions snapshotVersions = instance.Versions;
@@ -296,7 +296,7 @@ public class InstanceMutationsController(
             instance.Status ??= new InstanceStatus();
             if (InstanceHelper.IsPreventedFromDeletion(instance.Status, application))
             {
-                return this.Problem(AuthorizationProblems.DeletionPrevented());
+                return Problem(AuthorizationProblems.DeletionPrevented());
             }
         }
 
@@ -446,7 +446,7 @@ public class InstanceMutationsController(
             && User.GetOrg() != instance.Org
         )
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         if (
@@ -455,7 +455,7 @@ public class InstanceMutationsController(
                 is { } processNextProblem
         )
         {
-            return this.Problem(processNextProblem);
+            return Problem(processNextProblem);
         }
 
         if (
@@ -464,7 +464,7 @@ public class InstanceMutationsController(
                 is { } presentationTextsProblem
         )
         {
-            return this.Problem(presentationTextsProblem);
+            return Problem(presentationTextsProblem);
         }
 
         if (
@@ -473,7 +473,7 @@ public class InstanceMutationsController(
                 is { } dataValuesProblem
         )
         {
-            return this.Problem(dataValuesProblem);
+            return Problem(dataValuesProblem);
         }
 
         HashSet<string> checkedDataTypeIds = new(StringComparer.Ordinal);
@@ -501,7 +501,7 @@ public class InstanceMutationsController(
                 await dataType.AuthorizeWrite(authorizationService, instance) is { } dataTypeProblem
             )
             {
-                return this.Problem(dataTypeProblem);
+                return Problem(dataTypeProblem);
             }
         }
 
@@ -526,7 +526,7 @@ public class InstanceMutationsController(
             DataType dataType = application.DataTypes.FirstOrDefault(e => e.Id == dataTypeId);
             if (dataType?.GetTaskBindingConflict(instance, isDelete) is { } conflict)
             {
-                return this.Problem(conflict);
+                return Problem(conflict);
             }
         }
 
@@ -699,7 +699,7 @@ public class InstanceMutationsController(
             await CleanupStagedBlobs(blobStaging);
             return (
                 null,
-                this.Problem(
+                Problem(
                     new ProblemDetails
                     {
                         Detail = exception.Message,
@@ -1808,7 +1808,7 @@ public class InstanceMutationsController(
             syncAdapterBypass: true
         );
 
-        return problem is null ? null : this.Problem(problem);
+        return problem is null ? null : Problem(problem);
     }
 
     private async Task<ActionResult> AuthorizeCompleteConfirmationMutation(
@@ -1823,7 +1823,7 @@ public class InstanceMutationsController(
 
         if (User.GetOrg() is null)
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         ProblemDetails problem = await authorizationService.AuthorizeInstanceRequest(
@@ -1831,7 +1831,7 @@ public class InstanceMutationsController(
             AuthorizationActions.Complete
         );
 
-        return problem is null ? null : this.Problem(problem);
+        return problem is null ? null : Problem(problem);
     }
 
     private static InstanceStatus BuildHardDeleteStatus(InstanceStatus status, DateTime now)

@@ -4,7 +4,6 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
-using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -21,7 +20,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </summary>
 [Route("storage/api/v1/instances")]
 [ApiController]
-public class SignController : ControllerBase
+public class SignController : StorageControllerBase
 {
     private readonly ISigningService _signingService;
     private readonly IAuthorization _authorizationService;
@@ -106,7 +105,7 @@ public class SignController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         SignDocumentCreateResult result;

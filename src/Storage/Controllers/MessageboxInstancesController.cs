@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
-using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Enums;
 using Altinn.Platform.Storage.Interface.Models;
@@ -30,7 +29,7 @@ namespace Altinn.Platform.Storage.Controllers;
 [Route("storage/api/v1/sbl/instances")]
 [ApiController]
 [ExcludeFromPublicStorageApi]
-public class MessageBoxInstancesController : ControllerBase
+public class MessageBoxInstancesController : StorageControllerBase
 {
     private readonly IInstanceRepository _instanceRepository;
     private readonly IInstanceEventRepository _instanceEventRepository;
@@ -231,12 +230,12 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (authorizedInstanceList is null)
         {
-            return this.Problem(authorizationProblem!);
+            return Problem(authorizationProblem!);
         }
 
         if (authorizedInstanceList.Count <= 0)
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         MessageBoxInstance authorizedInstance = authorizedInstanceList[0];
@@ -287,7 +286,7 @@ public class MessageBoxInstancesController : ControllerBase
         );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         string[] eventTypes =
@@ -360,7 +359,7 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (instance is null)
         {
-            return this.Problem(problem!);
+            return Problem(problem!);
         }
 
         if (instance.Status.IsHardDeleted)
@@ -455,7 +454,7 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (instance is null)
         {
-            return this.Problem(problem!);
+            return Problem(problem!);
         }
 
         instance.Status ??= new InstanceStatus();
@@ -474,7 +473,7 @@ public class MessageBoxInstancesController : ControllerBase
 
         if (InstanceHelper.IsPreventedFromDeletion(instance.Status, appInfo))
         {
-            return this.Problem(AuthorizationProblems.DeletionPrevented());
+            return Problem(AuthorizationProblems.DeletionPrevented());
         }
 
         DateTime now = DateTime.UtcNow;
@@ -738,7 +737,7 @@ public class MessageBoxInstancesController : ControllerBase
             await _authorizationService.AuthorizeMessageBoxInstances(allInstances, false);
         if (authorizedInstances is null)
         {
-            return this.Problem(authorizationProblem!);
+            return Problem(authorizationProblem!);
         }
 
         if (authorizedInstances.Count == 0)

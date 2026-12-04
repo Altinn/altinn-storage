@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Configuration;
-using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -22,7 +21,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </summary>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId}/{instanceGuid}/events")]
 [ApiController]
-public class InstanceEventsController : ControllerBase
+public class InstanceEventsController : StorageControllerBase
 {
     private readonly IAuthorization _authorizationService;
     private readonly IInstanceEventRepository _repository;
@@ -81,7 +80,7 @@ public class InstanceEventsController : ControllerBase
 
         if (!IsRouteInstance(instanceEvent.InstanceId, instanceOwnerPartyId, instanceGuid))
         {
-            return this.Problem(
+            return Problem(
                 new ProblemDetails
                 {
                     Status = StatusCodes.Status400BadRequest,
@@ -106,7 +105,7 @@ public class InstanceEventsController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         InstanceEvent result = await _repository.InsertInstanceEvent(
@@ -157,7 +156,7 @@ public class InstanceEventsController : ControllerBase
         );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         InstanceEvent theEvent = await _repository.GetOneEvent(instanceGuid, eventGuid);
@@ -235,7 +234,7 @@ public class InstanceEventsController : ControllerBase
         );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         List<InstanceEvent> instanceEvents = await _repository.ListInstanceEvents(

@@ -33,7 +33,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </summary>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}")]
 [ApiController]
-public class DataController : ControllerBase
+public class DataController : StorageControllerBase
 {
     private const long RequestSizeLimit = 2000 * 1024 * 1024;
 
@@ -146,7 +146,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         (DataElementInternal dataElement, ActionResult dataElementError) =
@@ -195,12 +195,12 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: true) is { } conflict)
         {
-            return this.Problem(conflict);
+            return Problem(conflict);
         }
 
         DateTime deletedTime = DateTime.UtcNow;
@@ -321,7 +321,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         (DataElementInternal dataElement, ActionResult dataElementError) =
@@ -355,7 +355,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         bool appOwnerRequestingElement = User.GetOrg() == instance.Org;
@@ -523,7 +523,7 @@ public class DataController : ControllerBase
                 );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         DataElementBlobVersion blobVersion = await _dataRepository.ReadBlobVersion(
@@ -578,7 +578,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         Stream dataStream = await _blobRepository.ReadBlob(
@@ -639,7 +639,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         bool appOwnerRequestingElement = User.GetOrg() == instance.Org;
@@ -723,7 +723,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         (Application application, ActionResult applicationError) = await GetApplicationAsync(
@@ -750,12 +750,12 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return this.Problem(conflict);
+            return Problem(conflict);
         }
 
         DateTime creationTime = DateTime.UtcNow;
@@ -905,7 +905,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         (Application application, ActionResult applicationError) = await GetApplicationAsync(
@@ -939,12 +939,12 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return this.Problem(conflict);
+            return Problem(conflict);
         }
 
         bool taskBound = dataTypeDefinition.IsTaskBound();
@@ -1245,7 +1245,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         (DataElementInternal storedDataElement, ActionResult dataElementError) =
@@ -1287,12 +1287,12 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return this.Problem(dataTypeProblem);
+            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
         {
-            return this.Problem(conflict);
+            return Problem(conflict);
         }
 
         Dictionary<string, object> propertyList = new()

@@ -38,7 +38,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </summary>
 [Route("storage/api/v1/instances")]
 [ApiController]
-public class InstancesController : ControllerBase
+public class InstancesController : StorageControllerBase
 {
     private readonly IInstanceRepository _instanceRepository;
     private readonly IPartiesWithInstancesClient _partiesWithInstancesClient;
@@ -207,7 +207,7 @@ public class InstancesController : ControllerBase
                     await _authorizationService.AuthorizeInstances(result.Instances);
                 if (problem is not null)
                 {
-                    return this.Problem(problem);
+                    return Problem(problem);
                 }
 
                 result.Instances = authorizedInstances;
@@ -408,7 +408,7 @@ public class InstancesController : ControllerBase
                 "// Instances Controller // Authorization of instantiation got no decision for app {AppId}.",
                 appInfo.Id
             );
-            return this.Problem(AuthorizationProblems.AuthorizationUnavailable());
+            return Problem(AuthorizationProblems.AuthorizationUnavailable());
         }
 
         bool authorized;
@@ -429,7 +429,7 @@ public class InstancesController : ControllerBase
 
         if (!authorized)
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         InstanceInternal storedInstance = null;
@@ -535,7 +535,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         instance.Status ??= new InstanceStatus();
@@ -554,7 +554,7 @@ public class InstancesController : ControllerBase
 
         if (InstanceHelper.IsPreventedFromDeletion(instance.Status, appInfo))
         {
-            return this.Problem(AuthorizationProblems.DeletionPrevented());
+            return Problem(AuthorizationProblems.DeletionPrevented());
         }
 
         DateTime now = DateTime.UtcNow;
@@ -680,7 +680,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         string org = User.GetOrg();
@@ -796,7 +796,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         InstanceInternal updatedInstance;
@@ -893,7 +893,7 @@ public class InstancesController : ControllerBase
         string org = User.GetOrg();
         if (!instance.Org.Equals(org))
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         InstanceInternal updatedInstance;
@@ -1016,7 +1016,7 @@ public class InstancesController : ControllerBase
 
         if (await _processAuthorizer.AuthorizePresentationTextsUpdate(instance) is { } problem)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         if (instance.PresentationTexts == null)
@@ -1135,7 +1135,7 @@ public class InstancesController : ControllerBase
             { } problem
         )
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         InstanceInternal updatedInstance;
@@ -1254,7 +1254,7 @@ public class InstancesController : ControllerBase
             && !_authorizationService.UserHasRequiredScope(_generalSettings.InstanceReadScope)
         )
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         if (
@@ -1326,12 +1326,12 @@ public class InstancesController : ControllerBase
                 "// Instances Controller // Cross-org instance query got no decision for org: {Org}",
                 queryParameters.Org.Clean()
             );
-            return this.Problem(AuthorizationProblems.AuthorizationUnavailable());
+            return Problem(AuthorizationProblems.AuthorizationUnavailable());
         }
 
         if (!DecisionHelper.ValidatePdpDecision(response.Response, HttpContext.User))
         {
-            return this.Problem(AuthorizationProblems.Forbidden());
+            return Problem(AuthorizationProblems.Forbidden());
         }
 
         return null;
@@ -1521,7 +1521,7 @@ public class InstancesController : ControllerBase
         );
         if (problem is not null)
         {
-            return this.Problem(problem);
+            return Problem(problem);
         }
 
         Instance mappedInstance = instance.ToApiModel();

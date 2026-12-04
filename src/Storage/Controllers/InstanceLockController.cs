@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
-using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -32,7 +31,7 @@ public class InstanceLockController(
     IInstanceLockRepository instanceLockRepository,
     IProcessAuthorizer processAuthorizer,
     ILogger<InstanceLockController> logger
-) : ControllerBase
+) : StorageControllerBase
 {
     private const string _lockTokenHeader = "Altinn-Storage-Lock-Token";
 
@@ -115,7 +114,7 @@ public class InstanceLockController(
                 lockProblem.Detail = "Not authorized to acquire instance lock.";
             }
 
-            return this.Problem(lockProblem);
+            return Problem(lockProblem);
         }
 
         var (result, lockToken) = await instanceLockRepository.TryAcquireLock(
