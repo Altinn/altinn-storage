@@ -481,11 +481,8 @@ public class AuthorizationService(
         return problem;
     }
 
-    /// <summary>
-    /// Whether the caller is the app that owns the instance: a service owner token for the instance's org.
-    /// The app commits process transitions and their data on behalf of a user it has already authorized.
-    /// </summary>
-    private bool IsCalledByApp(InstanceInternal instance) =>
+    /// <inheritdoc />
+    public bool IsCalledByApp(InstanceInternal instance) =>
         _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
 
     /// <inheritdoc />
