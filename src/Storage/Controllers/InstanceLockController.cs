@@ -114,7 +114,7 @@ public class InstanceLockController(
                 lockProblem.Detail = "Not authorized to acquire instance lock.";
             }
 
-            return lockProblem.ToResult();
+            return new ObjectResult(lockProblem);
         }
 
         var (result, lockToken) = await instanceLockRepository.TryAcquireLock(

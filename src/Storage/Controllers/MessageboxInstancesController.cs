@@ -230,12 +230,12 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (authorizedInstanceList is null)
         {
-            return authorizationProblem!.ToResult();
+            return new ObjectResult(authorizationProblem!);
         }
 
         if (authorizedInstanceList.Count <= 0)
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         MessageBoxInstance authorizedInstance = authorizedInstanceList[0];
@@ -286,7 +286,7 @@ public class MessageBoxInstancesController : ControllerBase
         );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         string[] eventTypes =
@@ -359,7 +359,7 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (instance is null)
         {
-            return problem!.ToResult();
+            return new ObjectResult(problem!);
         }
 
         if (instance.Status.IsHardDeleted)
@@ -454,7 +454,7 @@ public class MessageBoxInstancesController : ControllerBase
             );
         if (instance is null)
         {
-            return problem!.ToResult();
+            return new ObjectResult(problem!);
         }
 
         instance.Status ??= new InstanceStatus();
@@ -473,7 +473,7 @@ public class MessageBoxInstancesController : ControllerBase
 
         if (InstanceHelper.IsPreventedFromDeletion(instance.Status, appInfo))
         {
-            return AuthorizationProblems.DeletionPrevented().ToResult();
+            return new ObjectResult(AuthorizationProblems.DeletionPrevented());
         }
 
         DateTime now = DateTime.UtcNow;
@@ -737,7 +737,7 @@ public class MessageBoxInstancesController : ControllerBase
             await _authorizationService.AuthorizeMessageBoxInstances(allInstances, false);
         if (authorizedInstances is null)
         {
-            return authorizationProblem!.ToResult();
+            return new ObjectResult(authorizationProblem!);
         }
 
         if (authorizedInstances.Count == 0)

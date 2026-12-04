@@ -152,7 +152,7 @@ public class InstanceMutationsController(
 
         if (User.GetUserOrOrgNo() is null)
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         (
@@ -219,7 +219,7 @@ public class InstanceMutationsController(
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         StorageVersions snapshotVersions = instance.Versions;
@@ -296,7 +296,7 @@ public class InstanceMutationsController(
             instance.Status ??= new InstanceStatus();
             if (InstanceHelper.IsPreventedFromDeletion(instance.Status, application))
             {
-                return AuthorizationProblems.DeletionPrevented().ToResult();
+                return new ObjectResult(AuthorizationProblems.DeletionPrevented());
             }
         }
 
@@ -446,7 +446,7 @@ public class InstanceMutationsController(
             && User.GetOrg() != instance.Org
         )
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         if (
@@ -455,7 +455,7 @@ public class InstanceMutationsController(
                 is { } processNextProblem
         )
         {
-            return processNextProblem.ToResult();
+            return new ObjectResult(processNextProblem);
         }
 
         if (
@@ -464,7 +464,7 @@ public class InstanceMutationsController(
                 is { } presentationTextsProblem
         )
         {
-            return presentationTextsProblem.ToResult();
+            return new ObjectResult(presentationTextsProblem);
         }
 
         if (
@@ -473,7 +473,7 @@ public class InstanceMutationsController(
                 is { } dataValuesProblem
         )
         {
-            return dataValuesProblem.ToResult();
+            return new ObjectResult(dataValuesProblem);
         }
 
         HashSet<string> checkedDataTypeIds = new(StringComparer.Ordinal);
@@ -501,7 +501,7 @@ public class InstanceMutationsController(
                 await dataType.AuthorizeWrite(authorizationService, instance) is { } dataTypeProblem
             )
             {
-                return dataTypeProblem.ToResult();
+                return new ObjectResult(dataTypeProblem);
             }
         }
 
@@ -1812,7 +1812,7 @@ public class InstanceMutationsController(
             syncAdapterBypass: true
         );
 
-        return problem is null ? null : problem.ToResult();
+        return problem is null ? null : new ObjectResult(problem);
     }
 
     private async Task<ActionResult> AuthorizeCompleteConfirmationMutation(
@@ -1827,7 +1827,7 @@ public class InstanceMutationsController(
 
         if (User.GetOrg() is null)
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         ProblemDetails problem = await authorizationService.AuthorizeInstanceRequest(
@@ -1835,7 +1835,7 @@ public class InstanceMutationsController(
             AuthorizationActions.Complete
         );
 
-        return problem is null ? null : problem.ToResult();
+        return problem is null ? null : new ObjectResult(problem);
     }
 
     private static InstanceStatus BuildHardDeleteStatus(InstanceStatus status, DateTime now)

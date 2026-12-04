@@ -207,7 +207,7 @@ public class InstancesController : ControllerBase
                     await _authorizationService.AuthorizeInstances(result.Instances);
                 if (problem is not null)
                 {
-                    return problem.ToResult();
+                    return new ObjectResult(problem);
                 }
 
                 result.Instances = authorizedInstances;
@@ -408,7 +408,7 @@ public class InstancesController : ControllerBase
                 "// Instances Controller // Authorization of instantiation got no decision for app {AppId}.",
                 appInfo.Id
             );
-            return AuthorizationProblems.AuthorizationUnavailable().ToResult();
+            return new ObjectResult(AuthorizationProblems.AuthorizationUnavailable());
         }
 
         bool authorized;
@@ -429,7 +429,7 @@ public class InstancesController : ControllerBase
 
         if (!authorized)
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         InstanceInternal storedInstance = null;
@@ -535,7 +535,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         instance.Status ??= new InstanceStatus();
@@ -554,7 +554,7 @@ public class InstancesController : ControllerBase
 
         if (InstanceHelper.IsPreventedFromDeletion(instance.Status, appInfo))
         {
-            return AuthorizationProblems.DeletionPrevented().ToResult();
+            return new ObjectResult(AuthorizationProblems.DeletionPrevented());
         }
 
         DateTime now = DateTime.UtcNow;
@@ -680,7 +680,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         string org = User.GetOrg();
@@ -796,7 +796,7 @@ public class InstancesController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         InstanceInternal updatedInstance;
@@ -893,7 +893,7 @@ public class InstancesController : ControllerBase
         string org = User.GetOrg();
         if (!instance.Org.Equals(org))
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         InstanceInternal updatedInstance;
@@ -1016,7 +1016,7 @@ public class InstancesController : ControllerBase
 
         if (await _processAuthorizer.AuthorizePresentationTextsUpdate(instance) is { } problem)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         if (instance.PresentationTexts == null)
@@ -1135,7 +1135,7 @@ public class InstancesController : ControllerBase
             { } problem
         )
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         InstanceInternal updatedInstance;
@@ -1254,7 +1254,7 @@ public class InstancesController : ControllerBase
             && !_authorizationService.UserHasRequiredScope(_generalSettings.InstanceReadScope)
         )
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         if (
@@ -1326,12 +1326,12 @@ public class InstancesController : ControllerBase
                 "// Instances Controller // Cross-org instance query got no decision for org: {Org}",
                 queryParameters.Org.Clean()
             );
-            return AuthorizationProblems.AuthorizationUnavailable().ToResult();
+            return new ObjectResult(AuthorizationProblems.AuthorizationUnavailable());
         }
 
         if (!DecisionHelper.ValidatePdpDecision(response.Response, HttpContext.User))
         {
-            return AuthorizationProblems.Forbidden().ToResult();
+            return new ObjectResult(AuthorizationProblems.Forbidden());
         }
 
         return null;
@@ -1521,7 +1521,7 @@ public class InstancesController : ControllerBase
         );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         Instance mappedInstance = instance.ToApiModel();

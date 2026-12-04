@@ -146,7 +146,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         (DataElementInternal dataElement, ActionResult dataElementError) =
@@ -195,7 +195,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: true) is { } conflict)
@@ -321,7 +321,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         (DataElementInternal dataElement, ActionResult dataElementError) =
@@ -355,7 +355,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         bool appOwnerRequestingElement = User.GetOrg() == instance.Org;
@@ -523,7 +523,7 @@ public class DataController : ControllerBase
                 );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         DataElementBlobVersion blobVersion = await _dataRepository.ReadBlobVersion(
@@ -578,7 +578,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         Stream dataStream = await _blobRepository.ReadBlob(
@@ -639,7 +639,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         bool appOwnerRequestingElement = User.GetOrg() == instance.Org;
@@ -723,7 +723,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         (Application application, ActionResult applicationError) = await GetApplicationAsync(
@@ -750,7 +750,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
@@ -905,7 +905,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         (Application application, ActionResult applicationError) = await GetApplicationAsync(
@@ -939,7 +939,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
@@ -1245,7 +1245,7 @@ public class DataController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         (DataElementInternal storedDataElement, ActionResult dataElementError) =
@@ -1287,7 +1287,7 @@ public class DataController : ControllerBase
             { } dataTypeProblem
         )
         {
-            return dataTypeProblem.ToResult();
+            return new ObjectResult(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)

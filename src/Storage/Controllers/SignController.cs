@@ -105,7 +105,7 @@ public class SignController : ControllerBase
             );
         if (problem is not null)
         {
-            return problem.ToResult();
+            return new ObjectResult(problem);
         }
 
         SignDocumentCreateResult result;
