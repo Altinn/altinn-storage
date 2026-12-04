@@ -92,8 +92,12 @@ public class InstanceMutationsControllerUnitTests
         );
 
         // Assert
-        NotFoundObjectResult notFound = Assert.IsType<NotFoundObjectResult>(result.Result);
-        Assert.Equal($"Cannot find application {_appId} in storage", notFound.Value);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status404NotFound,
+            "application_not_found",
+            $"Cannot find application {_appId} in storage"
+        );
     }
 
     [Fact]
@@ -498,8 +502,12 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Contains("Unable to parse mutation request JSON", badRequest.Value.ToString());
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal("invalid_mutation_request", problem.Type);
+        Assert.Contains("Unable to parse mutation request JSON", problem.Detail);
         fixture.InstanceRepository.Verify(
             repository =>
                 repository.GetOne(
@@ -576,8 +584,12 @@ public class InstanceMutationsControllerUnitTests
             idempotencyKeyHeader: "not-a-guid"
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal("Idempotency-Key must be a valid GUID.", badRequest.Value);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "Idempotency-Key must be a valid GUID."
+        );
         fixture.InstanceRepository.Verify(
             repository =>
                 repository.GetOne(
@@ -1408,8 +1420,12 @@ public class InstanceMutationsControllerUnitTests
             idempotencyKeyHeader: Guid.NewGuid().ToString()
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal("deleteInstance.hard must be true.", badRequest.Value);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "deleteInstance.hard must be true."
+        );
         fixture.InstanceRepository.Verify(
             repository =>
                 repository.GetOne(
@@ -1609,10 +1625,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "deleteInstance cannot be combined with other aggregate mutation operations.",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "deleteInstance cannot be combined with other aggregate mutation operations."
         );
         fixture.InstanceRepository.Verify(
             repository =>
@@ -1789,10 +1806,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "deleteInstance cannot be combined with other aggregate mutation operations.",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "deleteInstance cannot be combined with other aggregate mutation operations."
         );
         fixture.Pdp.VerifyAsked(AuthorizationActions.Delete, Times.Never());
         fixture.MutationRepository.Verify(
@@ -1830,10 +1848,11 @@ public class InstanceMutationsControllerUnitTests
             idempotencyKeyHeader: Guid.NewGuid().ToString()
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "deleteInstance cannot be combined with other aggregate mutation operations.",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "deleteInstance cannot be combined with other aggregate mutation operations."
         );
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
@@ -1882,7 +1901,11 @@ public class InstanceMutationsControllerUnitTests
                 : Guid.NewGuid().ToString()
         );
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request"
+        );
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -3842,7 +3865,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        Assert.IsType<BadRequestObjectResult>(result.Result);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request"
+        );
         fixture.InstanceRepository.Verify(
             repository =>
                 repository.GetOne(
@@ -3885,10 +3912,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "Instance ID in InstanceEvent does not match the Instance ID",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "Instance ID in InstanceEvent does not match the Instance ID"
         );
     }
 
@@ -4657,10 +4685,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "Multipart aggregate mutation requests must start with a 'mutation' JSON field.",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_multipart_body",
+            "Multipart aggregate mutation requests must start with a 'mutation' JSON field."
         );
         fixture.BlobRepository.Verify(
             repository =>
@@ -4739,10 +4768,11 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(
-            "Multipart aggregate mutation requests must start with a 'mutation' JSON field.",
-            badRequest.Value
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_multipart_body",
+            "Multipart aggregate mutation requests must start with a 'mutation' JSON field."
         );
     }
 
@@ -5020,8 +5050,12 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal("Mutation JSON exceeds maximum allowed size.", badRequest.Value);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "Mutation JSON exceeds maximum allowed size."
+        );
     }
 
     [Fact]
@@ -5048,11 +5082,12 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.StartsWith(
-            "Unable to parse mutation request JSON:",
-            Assert.IsType<string>(badRequest.Value)
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest
         );
+        Assert.Equal("invalid_mutation_request", problem.Type);
+        Assert.StartsWith("Unable to parse mutation request JSON:", problem.Detail);
     }
 
     [Fact]
@@ -5139,8 +5174,12 @@ public class InstanceMutationsControllerUnitTests
             CancellationToken.None
         );
 
-        BadRequestObjectResult badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal("Mutation JSON exceeds maximum allowed size.", badRequest.Value);
+        await AssertMutationProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest,
+            "invalid_mutation_request",
+            "Mutation JSON exceeds maximum allowed size."
+        );
     }
 
     [Fact]
