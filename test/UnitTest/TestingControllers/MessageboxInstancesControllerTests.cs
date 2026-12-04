@@ -292,7 +292,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
     /// Expected result:
     ///   It should not be possible to restore a hard deleted instance
     /// Success criteria:
-    ///   Response status is NotFound and the body contains correct reason.
+    ///   Response status is NotFound, as for an instance that does not exist.
     /// </summary>
     [Fact]
     public async Task Undelete_AttemptToRestoreHardDeletedInstance_ReturnsNotFound()
@@ -313,10 +313,9 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-
-        string expectedMsg = "Instance was permanently deleted and cannot be restored.";
-        Assert.Equal(expectedMsg, content);
+        // The instance was deleted long ago, so the user gets the same answer as for a missing instance.
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem?.Type);
     }
 
     /// <summary>

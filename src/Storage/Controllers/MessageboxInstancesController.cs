@@ -211,6 +211,11 @@ public class MessageBoxInstancesController : StorageControllerBase
             return NotFound($"Could not find instance {instanceOwnerPartyId}/{instanceGuid}");
         }
 
+        if (_authorizationService.GetHardDeletedProblem(instance) is { } hardDeletedProblem)
+        {
+            return hardDeletedProblem.ToResult();
+        }
+
         bool includeInstantiate = false;
         if (instance.Status.IsArchived)
         {

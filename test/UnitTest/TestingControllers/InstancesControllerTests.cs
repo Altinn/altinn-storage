@@ -426,6 +426,55 @@ public class InstancesControllerTests : IAsyncLifetime
         Assert.Equal("authorization_unavailable", problem?.Type);
     }
 
+    /// <summary>
+    /// Test case: A caller reads a hard-deleted instance some minutes after the deletion.
+    /// Expected: Users can read it while the grace period lasts, so that the app can show the receipt,
+    /// and get 404 after it. The service owner that owns the app can always read it.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 5, HttpStatusCode.OK)]
+    [InlineData(false, 11, HttpStatusCode.NotFound)]
+    [InlineData(true, 11, HttpStatusCode.OK)]
+    public async Task Get_HardDeletedInstance_UserAccessEndsAfterGracePeriod(
+        bool serviceOwner,
+        int minutesSinceDeletion,
+        HttpStatusCode expectedStatus
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instance = new()
+        {
+            Id = instanceGuid,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "ttd/hard-deleted",
+            Org = "ttd",
+            Versions = new StorageVersions(1, 1),
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                HardDeleted = DateTime.UtcNow.AddMinutes(-minutesSinceDeletion),
+            },
+            Data = [],
+        };
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdpMock = CreatePdpMock("Permit");
+        HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+        string token = serviceOwner
+            ? PrincipalUtil.GetOrgToken("ttd", scope: "altinn:serviceowner/instances.read")
+            : PrincipalUtil.GetToken(3, 1337, 3);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"{BasePath}/1337/{instanceGuid}");
+
+        // Assert
+        Assert.Equal(expectedStatus, response.StatusCode);
+    }
+
     private static Mock<IPDP> CreatePdpMock(string decision)
     {
         Mock<IPDP> pdpMock = new();
