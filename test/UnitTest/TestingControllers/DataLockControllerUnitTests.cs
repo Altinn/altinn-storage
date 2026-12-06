@@ -156,7 +156,12 @@ public class DataLockControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result.Result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("instance_not_found", problem.Type);
+        Assert.Equal($"Unable to find any instance with id: {instanceGuid}.", problem.Detail);
         instanceRepoMock.Verify(
             i => i.GetOne(instanceGuid, true, CancellationToken.None),
             Times.Once

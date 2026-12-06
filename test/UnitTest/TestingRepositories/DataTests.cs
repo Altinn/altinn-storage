@@ -404,27 +404,28 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
 
         // Act
-        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
-            UpdateDataElement(
-                Guid.Parse(dataElement.InstanceGuid),
-                Guid.Parse(dataElement.Id),
-                new Dictionary<string, object>()
-                {
-                    { "/contentType", contentType },
+        DataElementLockedException exception = await Assert.ThrowsAsync<DataElementLockedException>(
+            () =>
+                UpdateDataElement(
+                    Guid.Parse(dataElement.InstanceGuid),
+                    Guid.Parse(dataElement.Id),
+                    new Dictionary<string, object>()
                     {
-                        "/blobStoragePath",
-                        DataElementHelper.GetVersionedBlobPath(
-                            _instance.AppId,
-                            new Guid(dataElement.InstanceGuid),
-                            blobVersionId
-                        )
+                        { "/contentType", contentType },
+                        {
+                            "/blobStoragePath",
+                            DataElementHelper.GetVersionedBlobPath(
+                                _instance.AppId,
+                                new Guid(dataElement.InstanceGuid),
+                                blobVersionId
+                            )
+                        },
+                        { "/currentBlobVersion", blobVersionId },
+                        { "/lastChanged", lastChanged },
+                        { "/lastChangedBy", lastChangedBy },
                     },
-                    { "/currentBlobVersion", blobVersionId },
-                    { "/lastChanged", lastChanged },
-                    { "/lastChangedBy", lastChangedBy },
-                },
-                new DataElementUpdateContext { IgnoreLock = false }
-            )
+                    new DataElementUpdateContext { IgnoreLock = false }
+                )
         );
 
         // Assert
@@ -2984,7 +2985,8 @@ public class DataTests(DataElementFixture dataElementFixture)
                 Assert.Equal(ProcessStatus.Processing, statusException.CurrentProcessStatus);
                 break;
             case "element-locked":
-                RepositoryException lockedException = Assert.IsType<RepositoryException>(exception);
+                DataElementLockedException lockedException =
+                    Assert.IsType<DataElementLockedException>(exception);
                 Assert.Equal(HttpStatusCode.Conflict, lockedException.StatusCodeSuggestion);
                 Assert.Contains("locked", lockedException.Message, StringComparison.Ordinal);
                 break;

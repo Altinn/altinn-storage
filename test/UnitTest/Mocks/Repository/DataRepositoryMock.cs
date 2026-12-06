@@ -815,7 +815,7 @@ public class DataRepositoryMock : IDataRepository
         new(_instanceVersion, _processStateVersion);
 
     private static RepositoryException DataElementNotFound(Guid dataElementId) =>
-        new($"Data element {dataElementId} was not found.", HttpStatusCode.NotFound);
+        new DataElementNotFoundException($"Data element {dataElementId} was not found.");
 
     private sealed record StoredDataElement(
         string SerializedDataElement,

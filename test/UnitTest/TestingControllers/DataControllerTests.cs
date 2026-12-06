@@ -983,17 +983,18 @@ public class DataControllerTests : IAsyncLifetime
         // Arrange
         string dataPathWithData =
             $"{_versionPrefix}/instances/1337/d91fd644-1028-4efd-924f-4ca187354514/data/f4feb26c-8eed-4d1d-9d75-9239c40724e9?delay=true";
-        string expected = "\"DataType default does not support delayed deletion\"";
+        string expected = "DataType default does not support delayed deletion";
         string token = PrincipalUtil.GetToken(1337, 1337, 3);
         HttpClient client = GetTestClient(bearerAuthToken: token);
 
         // Act
         HttpResponseMessage response = await client.DeleteAsync(dataPathWithData);
-        string actual = await response.Content.ReadAsStringAsync();
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(expected, actual);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(expected, problem?.Detail);
     }
 
     [Fact]

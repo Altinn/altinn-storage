@@ -60,9 +60,18 @@ public class DataLockController : StorageControllerBase
     [HttpPut]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status400BadRequest,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status404NotFound,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status409Conflict,
+        "application/problem+json"
+    )]
     [Produces("application/json")]
     [ProducesResponseType<ProblemDetails>(
         StatusCodes.Status403Forbidden,
@@ -81,7 +90,6 @@ public class DataLockController : StorageControllerBase
     {
         (InstanceInternal? instance, ActionResult? instanceError) = await GetInstanceAsync(
             instanceGuid,
-            instanceOwnerPartyId,
             true,
             cancellationToken
         );
@@ -120,7 +128,7 @@ public class DataLockController : StorageControllerBase
         }
         catch (ProcessStatusConflictException e)
         {
-            return Conflict(e.Message);
+            return Problem(InstanceProblems.ProcessStatusConflict(e));
         }
         catch (RepositoryException e)
         {
@@ -141,9 +149,18 @@ public class DataLockController : StorageControllerBase
     [Authorize]
     [HttpDelete]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status400BadRequest,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status404NotFound,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status409Conflict,
+        "application/problem+json"
+    )]
     [Produces("application/json")]
     [ProducesResponseType<ProblemDetails>(
         StatusCodes.Status403Forbidden,
@@ -162,7 +179,6 @@ public class DataLockController : StorageControllerBase
     {
         (InstanceInternal? instance, _) = await GetInstanceAsync(
             instanceGuid,
-            instanceOwnerPartyId,
             false,
             cancellationToken
         );
@@ -196,7 +212,7 @@ public class DataLockController : StorageControllerBase
         }
         catch (ProcessStatusConflictException e)
         {
-            return Conflict(e.Message);
+            return Problem(InstanceProblems.ProcessStatusConflict(e));
         }
         catch (RepositoryException e)
         {
@@ -208,7 +224,6 @@ public class DataLockController : StorageControllerBase
 
     private async Task<(InstanceInternal? Instance, ActionResult? ErrorMessage)> GetInstanceAsync(
         Guid instanceGuid,
-        int instanceOwnerPartyId,
         bool includeDataElements,
         CancellationToken cancellationToken
     )
@@ -223,8 +238,10 @@ public class DataLockController : StorageControllerBase
         {
             return (
                 null,
-                NotFound(
-                    $"Unable to find any instance with id: {instanceOwnerPartyId}/{instanceGuid}."
+                Problem(
+                    InstanceProblems.InstanceNotFound(
+                        $"Unable to find any instance with id: {instanceGuid}."
+                    )
                 )
             );
         }

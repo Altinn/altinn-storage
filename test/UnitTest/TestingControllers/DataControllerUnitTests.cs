@@ -353,9 +353,12 @@ public class DataControllerUnitTests
             ifProcessStateVersionMatch: "2"
         );
 
-        ObjectResult objectResult = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, objectResult.StatusCode);
-        Assert.Equal(errorMessage, objectResult.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
+        );
+        Assert.Equal(errorMessage, problem.Detail);
+        Assert.Null(problem.Type);
         fixture.DataService.Verify(
             service =>
                 service.CleanupDeletedDataElementBlobs(
@@ -386,13 +389,12 @@ public class DataControllerUnitTests
             ifProcessStateVersionMatch: "2"
         );
 
-        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
-        Assert.Contains(
-            "processing",
-            Assert.IsType<string>(conflict.Value),
-            StringComparison.Ordinal
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
         );
+        Assert.Equal("process_status_conflict", problem.Type);
+        Assert.Contains("processing", problem.Detail, StringComparison.Ordinal);
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
         fixture.DataService.Verify(
             service =>
@@ -739,7 +741,41 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("data_element_not_found", problem.Type);
+        Assert.Equal($"Unable to find any data element with id: {dataGuid}.", problem.Detail);
+        VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
+    }
+
+    [Fact]
+    public async Task GetBlobVersion_WhenInstanceIsMissing_ReturnsInstanceNotFoundBeforeReadingBlob()
+    {
+        // Arrange
+        BlobVersionReadFixture fixture = CreateBlobVersionReadFixture(Guid.NewGuid());
+        Guid missingInstanceGuid = Guid.NewGuid();
+
+        // Act
+        ActionResult result = await fixture.Sut.GetBlobVersion(
+            12345,
+            missingInstanceGuid,
+            Guid.NewGuid(),
+            BlobVersionId.Encode(Guid.CreateVersion7()),
+            CancellationToken.None
+        );
+
+        // Assert
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("instance_not_found", problem.Type);
+        Assert.Equal(
+            $"Unable to find any instance with id: {missingInstanceGuid}.",
+            problem.Detail
+        );
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
     }
 
@@ -762,16 +798,24 @@ public class DataControllerUnitTests
             .ReturnsAsync((DataElementBlobVersion)null);
 
         // Act
+        string blobVersionId = BlobVersionId.Encode(Guid.CreateVersion7());
         ActionResult result = await fixture.Sut.GetBlobVersion(
             12345,
             instanceGuid,
             dataGuid,
-            BlobVersionId.Encode(Guid.CreateVersion7()),
+            blobVersionId,
             CancellationToken.None
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal(
+            $"Unable to find blob version {blobVersionId} of data element {dataGuid}.",
+            problem.Detail
+        );
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
         fixture.DataRepository.Verify(
             d => d.Read(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
@@ -808,7 +852,14 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal(
+            $"Unable to read blob version {BlobVersionId.Encode(blobVersion.Id)} of data element {dataGuid}.",
+            problem.Detail
+        );
     }
 
     [Theory]
@@ -851,7 +902,15 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<BadRequestObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal("data_type_not_declared", problem.Type);
+        Assert.Equal(
+            "Requested element type is not declared in application metadata",
+            problem.Detail
+        );
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
     }
 
@@ -970,7 +1029,15 @@ public class DataControllerUnitTests
             CancellationToken.None
         );
 
-        Assert.IsType<NotFoundObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.StartsWith(
+            "Unable to read data element from blob storage for ",
+            problem.Detail,
+            StringComparison.Ordinal
+        );
         Assert.Equal("1", testController.Response.Headers[StorageHeaders.InstanceVersion]);
         Assert.Equal("1", testController.Response.Headers[StorageHeaders.ProcessStateVersion]);
     }
@@ -1142,7 +1209,16 @@ public class DataControllerUnitTests
             CancellationToken.None
         );
 
-        Assert.IsType<BadRequestObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal(
+            ifMatch == "\"not-a-blob-version\""
+                ? "If-Match ETag value must be a blob version id."
+                : "If-Match must contain exactly one strong ETag.",
+            problem.Detail
+        );
         VerifyNoContentReadSideEffects(dataRepositoryMock, blobRepositoryMock);
     }
 
@@ -1410,8 +1486,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal("If-Match ETag value must be a blob version id.", badRequest.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal("If-Match ETag value must be a blob version id.", problem.Detail);
         blobRepositoryMock.Verify(
             b =>
                 b.WriteBlob(
@@ -1752,8 +1831,12 @@ public class DataControllerUnitTests
         };
 
         // Assert
-        NotFoundObjectResult notFound = Assert.IsType<NotFoundObjectResult>(result);
-        Assert.Equal($"Cannot find application {_appId} in storage", notFound.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("application_not_found", problem.Type);
+        Assert.Equal($"Cannot find application {_appId} in storage", problem.Detail);
     }
 
     [Fact]
@@ -1907,13 +1990,12 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
-        Assert.Contains(
-            "processing",
-            Assert.IsType<string>(conflict.Value),
-            StringComparison.Ordinal
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
         );
+        Assert.Equal("process_status_conflict", problem.Type);
+        Assert.Contains("processing", problem.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2145,9 +2227,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        ObjectResult objectResult = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status400BadRequest, objectResult.StatusCode);
-        Assert.Equal("Invalid blob version", objectResult.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal("Invalid blob version", problem.Detail);
     }
 
     [Fact]
@@ -2176,7 +2260,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("data_element_not_found", problem.Type);
         dataRepositoryMock.Verify(
             d =>
                 d.UpdateReadStatus(
@@ -2403,13 +2491,12 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        ObjectResult conflict = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
-        Assert.Contains(
-            "processing",
-            Assert.IsType<string>(conflict.Value),
-            StringComparison.Ordinal
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
         );
+        Assert.Equal("process_status_conflict", problem.Type);
+        Assert.Contains("processing", problem.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2497,7 +2584,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<ConflictObjectResult>(result.Result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
+        );
+        Assert.Equal("Data element is locked and cannot be updated.", problem.Detail);
         blobRepositoryMock.Verify(
             b => b.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
             Times.Once
@@ -2541,12 +2632,12 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        ConflictObjectResult conflict = Assert.IsType<ConflictObjectResult>(result.Result);
-        Assert.Contains(
-            "processing",
-            Assert.IsType<string>(conflict.Value),
-            StringComparison.Ordinal
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
         );
+        Assert.Equal("process_status_conflict", problem.Type);
+        Assert.Contains("processing", problem.Detail, StringComparison.Ordinal);
         blobRepositoryMock.Verify(
             repository =>
                 repository.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
@@ -2602,8 +2693,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        var preconditionFailed = Assert.IsType<ObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status412PreconditionFailed, preconditionFailed.StatusCode);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status412PreconditionFailed
+        );
+        Assert.Equal("data_element_blob_version_mismatch", problem.Type);
         blobRepositoryMock.Verify(
             b => b.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
             Times.Once
@@ -2650,7 +2744,11 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<NotFoundObjectResult>(result.Result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status404NotFound
+        );
+        Assert.Equal("Data element was not found.", problem.Detail);
         blobRepositoryMock.Verify(
             b => b.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
             Times.Once
@@ -2747,8 +2845,12 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        var unprocessable = Assert.IsType<UnprocessableEntityObjectResult>(result.Result);
-        Assert.Equal("Could not process attached file", unprocessable.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status422UnprocessableEntity
+        );
+        Assert.Equal("empty_file", problem.Type);
+        Assert.Equal("Could not process attached file", problem.Detail);
         blobRepositoryMock.Verify(
             b => b.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
             Times.Once
@@ -2812,9 +2914,11 @@ public class DataControllerUnitTests
             CancellationToken.None
         );
 
-        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
-        Assert.Equal(StatusCodes.Status400BadRequest, badRequest.StatusCode);
-        Assert.Equal("Empty stream provided. Cannot persist data.", badRequest.Value);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status400BadRequest
+        );
+        Assert.Equal("Empty stream provided. Cannot persist data.", problem.Detail);
         dataServiceMock.Verify(
             d =>
                 d.UploadDataAndCreateDataElement(
@@ -3115,7 +3219,16 @@ public class DataControllerUnitTests
         );
 
         // Assert
-        Assert.IsType<ConflictObjectResult>(result.Result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status409Conflict
+        );
+        Assert.Equal("data_element_locked", problem.Type);
+        Assert.EndsWith(
+            " is locked and cannot be updated",
+            problem.Detail,
+            StringComparison.Ordinal
+        );
         VerifyNothingWritten(fixture);
     }
 
