@@ -124,4 +124,36 @@ public class GeneralSettings
     /// </summary>
     [Range(1, 3600)]
     public int FileScanReadUrlLifetimeSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Gets or sets which API scope checks on instance endpoints refuse a request. A missing scope that is not
+    /// refused is still recorded on the request's trace and the missing scope metric.
+    /// </summary>
+    public InstanceScopeEnforcement InstanceScopeEnforcement { get; set; }
+}
+
+/// <summary>
+/// Which API scope checks on instance endpoints refuse a request. Each level enforces everything the one
+/// before it does. A check that is not enforced is still recorded on the request's trace and the missing scope
+/// metric. When the app's metadata can't be loaded, <see cref="RecordOnly"/> checks the built-in scopes
+/// instead, and the other levels fail the request.
+/// </summary>
+public enum InstanceScopeEnforcement
+{
+    /// <summary>
+    /// Nothing is refused. A missing scope is only recorded.
+    /// </summary>
+    RecordOnly,
+
+    /// <summary>
+    /// A token without a scope that the app defines in <c>apiScopes</c> is refused. A missing built-in scope is
+    /// only recorded.
+    /// </summary>
+    AppScopes,
+
+    /// <summary>
+    /// Every check is enforced: the app's scopes and the built-in scopes (<c>altinn:instances.*</c> for users,
+    /// <c>altinn:serviceowner/instances.*</c> for service owners).
+    /// </summary>
+    All,
 }
