@@ -307,6 +307,11 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
         )
         .AddPolicy(AuthzConstants.POLICY_PLATFORM_FILE_SCAN, policy =>
             policy.Requirements.Add(new PlatformAccessTokenAppRequirement("platform", "file-scan"))
+        )
+        .AddPolicy(AuthzConstants.POLICY_PLATFORM_AUTHORIZATION, policy =>
+            policy.Requirements.Add(
+                new PlatformAccessTokenAppRequirement("platform", "authorization")
+            )
         );
 
     services.AddSingleton<ClientIpCheckActionFilterAttribute>(container =>

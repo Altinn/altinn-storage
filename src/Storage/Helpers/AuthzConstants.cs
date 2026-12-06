@@ -31,4 +31,10 @@ public static class AuthzConstants
     /// Policy tag for calls from the file scanner, with a platform access token naming the app <c>file-scan</c>
     /// </summary>
     public const string POLICY_PLATFORM_FILE_SCAN = "PlatformFileScan";
+
+    /// <summary>
+    /// Policy tag for calls from the Authorization component (the PDP), with a platform access token naming the app
+    /// <c>authorization</c>
+    /// </summary>
+    public const string POLICY_PLATFORM_AUTHORIZATION = "PlatformAuthorization";
 }
