@@ -185,6 +185,95 @@ public class ProcessControllerTest : IAsyncLifetime
         Assert.NotEqual(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    private const string AuthInfoRequestUri =
+        "storage/api/v1/instances/1337/20b1353e-91cf-44d6-8ff7-f68993638ffe/process/authinfo";
+
+    [Fact]
+    public async Task GetForAuth_PlatformAccessTokenFromAuthorization_ReturnsAuthInfo()
+    {
+        // Arrange
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Add(
+            "PlatformAccessToken",
+            PrincipalUtil.GetAccessToken("platform", "authorization")
+        );
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AuthInfo authInfo = JsonConvert.DeserializeObject<AuthInfo>(
+            await response.Content.ReadAsStringAsync()
+        ) ?? throw new Exception("Failed to deserialize response content");
+        Assert.Equal("tdd/endring-av-navn", authInfo.AppId);
+        Assert.Equal("Task_2", authInfo.Process.CurrentTask.ElementId);
+    }
+
+    [Fact]
+    public async Task GetForAuth_NoToken_ReturnsUnauthorized()
+    {
+        // Arrange
+        HttpClient client = GetTestClient();
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_PlatformAccessTokenFromOtherApp_ReturnsUnauthorized()
+    {
+        // Arrange
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Add(
+            "PlatformAccessToken",
+            PrincipalUtil.GetAccessToken("platform", "file-scan")
+        );
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_UserTokenWithoutPlatformAccessToken_ReturnsForbidden()
+    {
+        // Arrange
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_ServiceOwnerTokenWithoutPlatformAccessToken_ReturnsForbidden()
+    {
+        // Arrange
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetOrgToken("tdd", scope: "altinn:serviceowner/instances.read")
+        );
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     /// <summary>
     /// Test case: User has to low authentication level.
     /// Expected: Returns status forbidden.

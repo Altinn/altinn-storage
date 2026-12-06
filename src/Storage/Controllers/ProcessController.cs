@@ -533,14 +533,18 @@ public class ProcessController : StorageControllerBase
     }
 
     /// <summary>
-    /// Gets process info relevant to authorization
+    /// Gets process info relevant to authorization. Called by the PDP in the Authorization component to find the
+    /// app and current task of an instance, so it requires a platform access token from that component.
     /// </summary>
     /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
     /// <param name="instanceGuid">The id of the instance to retrieve.</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>Authorization info.</returns>
+    [Authorize(Policy = AuthzConstants.POLICY_PLATFORM_AUTHORIZATION)]
     [HttpGet("authinfo")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [Produces("application/json")]
     [ApiExplorerSettings(IgnoreApi = true)]
