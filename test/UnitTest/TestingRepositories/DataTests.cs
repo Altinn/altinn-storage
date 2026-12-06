@@ -3540,10 +3540,15 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task ReplayAdmission_NothingCommittedUnderTheKey_ReturnsNull()
+    public async Task ReplayAdmission_OnlyAnotherKeyCommitted_ReturnsNull()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
+        await dataElementFixture.InstanceMutationRepo.Apply(
+            instanceGuid,
+            _instanceInternalId,
+            DataValuesMutation(await ReadInstanceVersion(instanceGuid), Guid.NewGuid(), "other")
+        );
         int instanceVersion = await ReadInstanceVersion(instanceGuid);
 
         // Act

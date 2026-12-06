@@ -39,12 +39,8 @@ public sealed class PgInstanceMutationRepository(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private const string _readIdempotencyRecordSql = """
-        select instance, previous_instance_version, produced_instance_version,
-               created_data_element_ids, caller_result
-        from storage.instance_mutation_idempotency
-        where idempotency_key = $1
-        """;
+    private const string _readIdempotencyRecordSql =
+        "select * from storage.readinstancemutationidempotency($1)";
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
     private const string _deleteIdempotencyRecordsCreatedBeforeSql =
         "select storage.deleteinstancemutationidempotency($1, $2)";
@@ -670,11 +666,11 @@ public sealed class PgInstanceMutationRepository(
         }
 
         return new IdempotencyRecord(
-            reader.GetGuid(reader.GetOrdinal("instance")),
-            reader.GetInt32(reader.GetOrdinal("previous_instance_version")),
-            reader.GetInt32(reader.GetOrdinal("produced_instance_version")),
-            ReadTextArray(reader, "created_data_element_ids"),
-            ReadNullableText(reader, "caller_result")
+            reader.GetGuid(reader.GetOrdinal("instanceguid")),
+            reader.GetInt32(reader.GetOrdinal("previousinstanceversion")),
+            reader.GetInt32(reader.GetOrdinal("producedinstanceversion")),
+            ReadTextArray(reader, "createddataelementids"),
+            ReadNullableText(reader, "callerresult")
         );
     }
 
