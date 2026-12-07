@@ -11,6 +11,7 @@ using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Constants;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -37,6 +38,8 @@ namespace Altinn.Platform.Storage.Authorization;
 /// <param name="memoryCache">The memory cache</param>
 /// <param name="pepSettings">The settings for pep</param>
 /// <param name="instanceRepository">Repository used to load the instance an authorization decision concerns.</param>
+/// <param name="dataRepository">Repository used to find the data type of a data element.</param>
+/// <param name="applicationRepository">Repository used to find a data type's required actions.</param>
 public class AuthorizationService(
     IPDP pdp,
     IClaimsPrincipalProvider claimsPrincipalProvider,
@@ -44,9 +47,13 @@ public class AuthorizationService(
     IOptions<GeneralSettings> settings,
     IMemoryCache memoryCache,
     IOptions<PepSettings> pepSettings,
-    IInstanceRepository instanceRepository
+    IInstanceRepository instanceRepository,
+    IDataRepository dataRepository,
+    IApplicationRepository applicationRepository
 ) : IAuthorization
 {
+    private readonly IDataRepository _dataRepository = dataRepository;
+    private readonly IApplicationRepository _applicationRepository = applicationRepository;
     private readonly IPDP _pdp = pdp;
     private readonly IInstanceRepository _instanceRepository = instanceRepository;
     private readonly IClaimsPrincipalProvider _claimsPrincipalProvider = claimsPrincipalProvider;
@@ -443,6 +450,139 @@ public class AuthorizationService(
         List<string> actions,
         string? taskId
     ) => AskActions(instance, actions, requireAll: false, taskId, CancellationToken.None);
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForDataElement(
+        Guid instanceGuid,
+        Guid dataElementId,
+        ScopeAccess access,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        if (access is not (ScopeAccess.Read or ScopeAccess.Write))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(access),
+                access,
+                "A data element is read or written."
+            );
+        }
+
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            includeElements: false,
+            cancellationToken
+        );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        DataElementInternal? dataElement = await _dataRepository.Read(
+            instanceGuid,
+            dataElementId,
+            cancellationToken
+        );
+        return await AuthorizeDataAccess(
+            instance,
+            dataElement?.DataType,
+            access,
+            syncAdapterBypass,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForNewData(
+        Guid instanceGuid,
+        string dataTypeId,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            includeElements: false,
+            cancellationToken
+        );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        return await AuthorizeDataAccess(
+            instance,
+            dataTypeId,
+            ScopeAccess.Write,
+            syncAdapterBypass,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// Authorizes the instance action of <paramref name="access"/> and the action the data type requires for
+    /// it, in one request. Without the data type, such as for a missing data element or an undeclared data type,
+    /// only the instance action is asked about, and the caller reports what is missing.
+    /// </summary>
+    private async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> AuthorizeDataAccess(
+        InstanceInternal instance,
+        string? dataTypeId,
+        ScopeAccess access,
+        bool syncAdapterBypass,
+        CancellationToken cancellationToken
+    )
+    {
+        DataType? dataType = null;
+        if (dataTypeId is not null)
+        {
+            Application? application = await _applicationRepository.FindOne(
+                instance.AppId,
+                instance.Org,
+                cancellationToken
+            );
+            dataType = application?.DataTypes?.FirstOrDefault(type => type.Id == dataTypeId);
+        }
+
+        (string instanceAction, string? dataTypeAction) =
+            access == ScopeAccess.Read
+                ? (AuthorizationActions.Read, dataType?.ActionRequiredToRead)
+                : (AuthorizationActions.Write, dataType?.ActionRequiredToWrite);
+
+        List<string> actions = [];
+        if (syncAdapterBypass && HasSyncAdapterScope())
+        {
+            RecordChecked(instance, [instanceAction], [instanceAction]);
+        }
+        else
+        {
+            actions.Add(instanceAction);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dataTypeAction))
+        {
+            if (IsCalledByApp(instance))
+            {
+                RecordChecked(instance, [dataTypeAction], [dataTypeAction]);
+            }
+            else
+            {
+                actions.Add(dataTypeAction);
+            }
+        }
+
+        ProblemDetails? problem =
+            actions.Count == 0
+                ? null
+                : await AskActions(instance, actions, requireAll: true, null, cancellationToken);
+        return problem is null ? (instance, null) : (null, problem);
+    }
 
     /// <inheritdoc />
     public bool IsCalledByApp(InstanceInternal instance) =>

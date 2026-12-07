@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -219,6 +220,70 @@ public interface IAuthorization
     /// </summary>
     /// <returns>true if the current user has the sync adapter scope.</returns>
     public bool HasSyncAdapterScope();
+
+    /// <summary>
+    /// Loads the instance identified by <paramref name="instanceGuid"/> as <see cref="GetAuthorizedInstance"/> does,
+    /// and authorizes the current user to read or write the data element <paramref name="dataElementId"/>. The
+    /// user needs both "read" or "write" on the instance and the action the element's data type requires for it
+    /// (<see cref="DataType.ActionRequiredToRead"/> or <see cref="DataType.ActionRequiredToWrite"/>), asked about
+    /// in one request on the current task. The app that owns the instance is authorized for the data type's action
+    /// without asking (<see cref="IsCalledByApp"/>). When the data element, the app or the data type is not
+    /// found, only the instance action is checked, and the caller reports what is missing.
+    /// </summary>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="dataElementId">The id of the data element.</param>
+    /// <param name="access">Whether the endpoint reads or writes the data element (<see cref="ScopeAccess.Read"/> or
+    /// <see cref="ScopeAccess.Write"/>), and so which of the data type's actions it needs.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="syncAdapterBypass">
+    /// Whether a caller with the sync adapter scope is authorized for the instance action without asking. The data
+    /// type's action is still asked about.
+    /// </param>
+    /// <returns>
+    /// Exactly one of <c>Instance</c> and <c>Problem</c> is set, as for <see cref="GetAuthorizedInstance"/>. Both
+    /// actions must be permitted: a refused one is a 403, and otherwise an action Altinn Authorization gave no
+    /// decision on is a 503.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="access"/> is <see cref="ScopeAccess.Excluded"/>.</exception>
+    public Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForDataElement(
+        Guid instanceGuid,
+        Guid dataElementId,
+        ScopeAccess access,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Loads the instance identified by <paramref name="instanceGuid"/> as <see cref="GetAuthorizedInstance"/> does,
+    /// and authorizes the current user to create a data element of the data type <paramref name="dataTypeId"/>:
+    /// "write" on the instance and the data type's <see cref="DataType.ActionRequiredToWrite"/>, asked about in one
+    /// request as <see cref="GetAuthorizedInstanceForDataElement"/> does for writing an existing element. The app
+    /// that owns the instance is authorized for the data type's action without asking. When the app or the data
+    /// type is not found, only "write" is checked, and the caller reports what is missing.
+    /// </summary>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="dataTypeId">The id of the data type of the new data element.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="syncAdapterBypass">
+    /// Whether a caller with the sync adapter scope is authorized for "write" without asking. The data type's
+    /// action is still asked about.
+    /// </param>
+    /// <returns>
+    /// Exactly one of <c>Instance</c> and <c>Problem</c> is set, as for
+    /// <see cref="GetAuthorizedInstanceForDataElement"/>.
+    /// </returns>
+    public Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForNewData(
+        Guid instanceGuid,
+        string dataTypeId,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    );
 
     /// <summary>
     /// Whether the caller is the app that owns <paramref name="instance"/>: its token's org is the instance's org.

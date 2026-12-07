@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -876,6 +877,231 @@ public class AuthorizationServiceTest
         );
     }
 
+    [Theory]
+    [InlineData(PdpMockExtensions.Permit, PdpMockExtensions.Permit, null)]
+    [InlineData(PdpMockExtensions.Permit, PdpMockExtensions.Deny, StatusCodes.Status403Forbidden)]
+    [InlineData(
+        PdpMockExtensions.Indeterminate,
+        PdpMockExtensions.Deny,
+        StatusCodes.Status403Forbidden
+    )]
+    [InlineData(
+        PdpMockExtensions.Permit,
+        PdpMockExtensions.Indeterminate,
+        StatusCodes.Status503ServiceUnavailable
+    )]
+    public async Task GetAuthorizedInstanceForDataElement_Read_AsksReadAndTheDataTypeActionInOneRequest(
+        string readDecision,
+        string dataTypeDecision,
+        int? expectedStatus
+    )
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Guid dataElementId = Guid.NewGuid();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            question.Action == AuthorizationActions.Read ? readDecision : dataTypeDecision
+        );
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            dataElementId,
+            new DataType { Id = "model", ActionRequiredToRead = "sensitiveRead" }
+        );
+
+        (InstanceInternal result, ProblemDetails problem) =
+            await sut.GetAuthorizedInstanceForDataElement(
+                instance.Id,
+                dataElementId,
+                ScopeAccess.Read,
+                CancellationToken.None
+            );
+
+        Assert.Equal(expectedStatus, problem?.Status);
+        Assert.Equal(expectedStatus is null ? instance : null, result);
+        pdp.VerifyRequests(Times.Once());
+        Assert.Equal(
+            new Dictionary<string, bool>
+            {
+                [AuthorizationActions.Read] = readDecision == PdpMockExtensions.Permit,
+                ["sensitiveRead"] = dataTypeDecision == PdpMockExtensions.Permit,
+            },
+            instance.CheckedActions
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetAuthorizedInstanceForDataElement_Write_NeedsWriteAndTheDataTypeWriteAction(
+        bool dataTypeActionPermitted
+    )
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Guid dataElementId = Guid.NewGuid();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            question.Action == AuthorizationActions.Write || dataTypeActionPermitted
+                ? PdpMockExtensions.Permit
+                : PdpMockExtensions.Deny
+        );
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            dataElementId,
+            new DataType
+            {
+                Id = "model",
+                ActionRequiredToRead = "sensitiveRead",
+                ActionRequiredToWrite = "sensitiveWrite",
+            }
+        );
+
+        (_, ProblemDetails problem) = await sut.GetAuthorizedInstanceForDataElement(
+            instance.Id,
+            dataElementId,
+            ScopeAccess.Write,
+            CancellationToken.None
+        );
+
+        Assert.Equal(
+            dataTypeActionPermitted ? null : StatusCodes.Status403Forbidden,
+            problem?.Status
+        );
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked(AuthorizationActions.Write, Times.Once());
+        pdp.VerifyAsked("sensitiveWrite", Times.Once());
+        pdp.VerifyAsked("sensitiveRead", Times.Never());
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForDataElement_Excluded_Throws()
+    {
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            new Mock<IPDP>(),
+            _instanceRepository,
+            _httpContext
+        );
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            sut.GetAuthorizedInstanceForDataElement(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                ScopeAccess.Excluded,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForNewData_NeedsWriteAndTheDataTypeWriteAction()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            question.Action == AuthorizationActions.Write
+                ? PdpMockExtensions.Permit
+                : PdpMockExtensions.Deny
+        );
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            Guid.NewGuid(),
+            new DataType { Id = "model", ActionRequiredToWrite = "sensitiveWrite" }
+        );
+
+        (InstanceInternal result, ProblemDetails problem) =
+            await sut.GetAuthorizedInstanceForNewData(instance.Id, "model", CancellationToken.None);
+
+        Assert.Null(result);
+        Assert.Equal(StatusCodes.Status403Forbidden, problem?.Status);
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked("sensitiveWrite", Times.Once());
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForDataElement_MissingDataElement_AsksOnlyTheInstanceAction()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupPermit();
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            Guid.NewGuid(),
+            new DataType { Id = "model", ActionRequiredToRead = "sensitiveRead" }
+        );
+
+        (InstanceInternal result, ProblemDetails problem) =
+            await sut.GetAuthorizedInstanceForDataElement(
+                instance.Id,
+                Guid.NewGuid(),
+                ScopeAccess.Read,
+                CancellationToken.None
+            );
+
+        Assert.Null(problem);
+        Assert.Same(instance, result);
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked("sensitiveRead", Times.Never());
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForDataElement_SyncAdapterBypass_AsksOnlyTheDataTypeAction()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Guid dataElementId = Guid.NewGuid();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupPermit();
+        _httpContext.User = CreateUserWithScope("altinn:storage/instances.syncadapter");
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            dataElementId,
+            new DataType { Id = "model", ActionRequiredToRead = "sensitiveRead" }
+        );
+
+        (_, ProblemDetails problem) = await sut.GetAuthorizedInstanceForDataElement(
+            instance.Id,
+            dataElementId,
+            ScopeAccess.Read,
+            CancellationToken.None,
+            syncAdapterBypass: true
+        );
+
+        Assert.Null(problem);
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked(AuthorizationActions.Read, Times.Never());
+        Assert.True(instance.CheckedActions[AuthorizationActions.Read]);
+        Assert.True(instance.CheckedActions["sensitiveRead"]);
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForDataElement_CalledByTheApp_AsksOnlyTheInstanceAction()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Guid dataElementId = Guid.NewGuid();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupPermit();
+        _httpContext.User = CreateAppUser();
+        AuthorizationService sut = CreateDataService(
+            pdp,
+            instance,
+            dataElementId,
+            new DataType { Id = "model", ActionRequiredToRead = "sensitiveRead" }
+        );
+
+        (_, ProblemDetails problem) = await sut.GetAuthorizedInstanceForDataElement(
+            instance.Id,
+            dataElementId,
+            ScopeAccess.Read,
+            CancellationToken.None
+        );
+
+        Assert.Null(problem);
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked("sensitiveRead", Times.Never());
+        Assert.True(instance.CheckedActions["sensitiveRead"]);
+    }
+
     [Fact]
     public async Task AuthorizeProcessNext_OnTheNextTask_DoesNotRecordTheAnswers()
     {
@@ -1367,6 +1593,52 @@ public class AuthorizationServiceTest
         Assert.Equal(StatusCodes.Status404NotFound, problem?.Status);
         Assert.Null(result);
         pdp.VerifyNotAsked();
+    }
+
+    /// <summary>
+    /// A service whose repositories find <paramref name="instance"/>, the data element
+    /// <paramref name="dataElementId"/> of <paramref name="dataType"/>, and the app that declares it.
+    /// </summary>
+    private AuthorizationService CreateDataService(
+        Mock<IPDP> pdp,
+        InstanceInternal instance,
+        Guid dataElementId,
+        DataType dataType
+    )
+    {
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instance.Id, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IDataRepository> dataRepository = new();
+        dataRepository
+            .Setup(r => r.Read(instance.Id, dataElementId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+                new DataElementInternal
+                {
+                    Id = dataElementId,
+                    InstanceGuid = instance.Id,
+                    DataType = dataType.Id,
+                }
+            );
+        Mock<IApplicationRepository> applicationRepository = new();
+        applicationRepository
+            .Setup(r => r.FindOne(instance.AppId, instance.Org, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+                new Application
+                {
+                    Id = instance.AppId,
+                    Org = instance.Org,
+                    DataTypes = [dataType],
+                }
+            );
+        return AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext,
+            dataRepository: dataRepository.Object,
+            applicationRepository: applicationRepository.Object
+        );
     }
 
     private static ClaimsPrincipal CreateAppUser()
