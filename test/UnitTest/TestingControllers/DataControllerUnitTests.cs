@@ -976,6 +976,31 @@ public class DataControllerUnitTests
     }
 
     [Fact]
+    public async Task Get_OnDemand_UsesTheInstanceOwnersParty()
+    {
+        // The test instance belongs to party 555, while the route names another party.
+        Mock<IOnDemandClient> onDemandClientMock = new();
+        onDemandClientMock
+            .Setup(c => c.GetStreamAsync(It.IsAny<string>()))
+            .ReturnsAsync(new MemoryStream());
+        (DataController testController, _, _) = GetTestController(
+            ["/isRead"],
+            blobStoragePathOverride: "ondemand/formdatapdf",
+            onDemandClient: onDemandClientMock.Object
+        );
+
+        await testController.Get(12345, Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+
+        onDemandClientMock.Verify(
+            c =>
+                c.GetStreamAsync(
+                    It.Is<string>(url => url.Contains("/555/") && !url.Contains("/12345/"))
+                ),
+            Times.Once
+        );
+    }
+
+    [Fact]
     public async Task Get_OnDemandRequestThrows_DoesNotWriteVersionHeaders()
     {
         Mock<IOnDemandClient> onDemandClientMock = new();
@@ -1197,6 +1222,34 @@ public class DataControllerUnitTests
         // Assert
         Assert.True(result is FileStreamResult);
         Assert.False(testController.Response.Headers.ContainsKey(HeaderNames.ETag));
+    }
+
+    [Fact]
+    public async Task OverwriteData_LinksUseTheInstanceOwnersParty()
+    {
+        // The test instance belongs to party 555, while the route names another party.
+        (DataController testController, _, _) = GetTestController(
+            _expectedPropertiesForOverwrite,
+            true,
+            blobVersionId: "existing-version-id"
+        );
+
+        ActionResult<DataElement> result = await testController.OverwriteData(
+            _instanceOwnerPartyId,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            CancellationToken.None
+        );
+
+        DataElement element = Assert.IsType<DataElement>(
+            Assert.IsType<OkObjectResult>(result.Result).Value
+        );
+        Assert.Contains("/instances/555/", element.SelfLinks.Platform, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            $"/instances/{_instanceOwnerPartyId}/",
+            element.SelfLinks.Platform,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
@@ -2217,6 +2270,37 @@ public class DataControllerUnitTests
         blobRepositoryMock.Verify(
             b => b.DeleteBlob(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int?>()),
             Times.Never
+        );
+    }
+
+    [Fact]
+    public async Task CreateAndUploadData_LinksUseTheInstanceOwnersParty()
+    {
+        // The test instance belongs to party 555, while the route names another party.
+        (DataController testController, _, _) = GetTestController(
+            ["/isRead"],
+            includeRequestBody: true
+        );
+
+        ActionResult<DataElement> result = await testController.CreateAndUploadData(
+            _instanceOwnerPartyId,
+            Guid.NewGuid(),
+            _dataType,
+            CancellationToken.None
+        );
+
+        DataElement createdElement = Assert.IsType<DataElement>(
+            Assert.IsType<CreatedResult>(result.Result).Value
+        );
+        Assert.Contains(
+            "/instances/555/",
+            createdElement.SelfLinks.Platform,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            $"/instances/{_instanceOwnerPartyId}/",
+            createdElement.SelfLinks.Platform,
+            StringComparison.Ordinal
         );
     }
 

@@ -421,7 +421,7 @@ public class DataController : StorageControllerBase
             );
 
             Stream onDemandStream = await _onDemandClient.GetStreamAsync(
-                $"ondemand/{instance.AppId}/{instanceOwnerPartyId}/{instanceGuid}/{dataGuid}/"
+                $"ondemand/{instance.AppId}/{instance.InstanceOwner.PartyId}/{instanceGuid}/{dataGuid}/"
                     + $"{LanguageHelper.GetCurrentUserLanguage(Request)}/{dataElement.BlobStoragePath.Split('/')[1]}"
             );
 
@@ -833,7 +833,10 @@ public class DataController : StorageControllerBase
         await _instanceEventService.DispatchEvent(InstanceEventType.Created, instance, dataElement);
 
         DataElement responseDataElement = dataElement.ToApiModel();
-        responseDataElement.SetPlatformSelfLinks(_storageBaseAndHost, instanceOwnerPartyId);
+        responseDataElement.SetPlatformSelfLinks(
+            _storageBaseAndHost,
+            int.Parse(instance.InstanceOwner.PartyId)
+        );
         VersionPreconditionHelper.WriteVersionResponseHeaders(Response, versions);
         return Created(responseDataElement.SelfLinks.Platform, responseDataElement);
     }
@@ -1157,7 +1160,10 @@ public class DataController : StorageControllerBase
 
         DataElementInternal updatedElement = updatedElementResult.DataElement;
         DataElement responseDataElement = updatedElement.ToApiModel();
-        responseDataElement.SetPlatformSelfLinks(_storageBaseAndHost, instanceOwnerPartyId);
+        responseDataElement.SetPlatformSelfLinks(
+            _storageBaseAndHost,
+            int.Parse(instance.InstanceOwner.PartyId)
+        );
 
         await _dataService.StartFileScan(
             instance,
