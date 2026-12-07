@@ -108,7 +108,7 @@ public class DataRepositoryMock : IDataRepository
                 : null;
         }
 
-        return Task.FromResult(dataElement);
+        return Task.FromResult(dataElement?.InstanceGuid == instanceGuid ? dataElement : null);
     }
 
     public Task<DataElementWriteResult> Update(

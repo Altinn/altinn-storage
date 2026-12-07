@@ -1644,44 +1644,6 @@ public class DataControllerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetFileScanTarget_ElementOfAnotherInstance_NotFound()
-    {
-        // Arrange
-        Guid instanceGuid = Guid.NewGuid();
-        Guid dataGuid = Guid.NewGuid();
-        string blobVersionId = BlobVersionId.Encode(Guid.CreateVersion7());
-        Mock<IDataRepository> dataRepositoryMock = new();
-        dataRepositoryMock
-            .Setup(repository =>
-                repository.Read(instanceGuid, dataGuid, It.IsAny<CancellationToken>())
-            )
-            .ReturnsAsync(
-                new DataElementInternal
-                {
-                    Id = dataGuid,
-                    InstanceGuid = Guid.NewGuid(),
-                    BlobVersionId = blobVersionId,
-                    FileScanResult = FileScanResult.Pending,
-                }
-            );
-        HttpClient client = GetTestClient(
-            dataRepositoryMock: dataRepositoryMock,
-            blobRepositoryMock: new Mock<IBlobRepository>(MockBehavior.Strict)
-        );
-        HttpRequestMessage request = new(
-            HttpMethod.Get,
-            FileScanTargetPath(instanceGuid, dataGuid, blobVersionId)
-        );
-        request.Headers.Add("PlatformAccessToken", FileScanAccessToken());
-
-        // Act
-        HttpResponseMessage response = await client.SendAsync(request);
-
-        // Assert
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
-
-    [Fact]
     public async Task GetFileScanTarget_CurrentVersionWithoutVersionRow_InternalServerError()
     {
         // Arrange

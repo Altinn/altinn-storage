@@ -327,7 +327,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Assert
         DataElementInternal readElement = await dataElementFixture.DataRepo.Read(
-            Guid.Empty,
+            dataElement.InstanceGuid,
             dataElement.Id
         );
         InstanceInternal instance = await ReadInstance();
@@ -372,7 +372,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Assert
         DataElementInternal readElement = await dataElementFixture.DataRepo.Read(
-            Guid.Empty,
+            dataElement.InstanceGuid,
             dataElement.Id
         );
         Assert.Equal(_contentType, readElement.ContentType);
@@ -1901,6 +1901,29 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
     }
 
+    [Fact]
+    public async Task Read_ThroughAnotherInstance_ReturnsNull()
+    {
+        // Arrange
+        DataElement element = TestDataUtil.GetDataElement(_dataElement1);
+        element.InstanceGuid = _instanceGuid.ToString();
+        (DataElement dataElement, _) = await CreateVersionedDataElement(element);
+
+        // Act
+        DataElementInternal throughOwner = await dataElementFixture.DataRepo.Read(
+            _instanceGuid,
+            Guid.Parse(dataElement.Id)
+        );
+        DataElementInternal throughOther = await dataElementFixture.DataRepo.Read(
+            Guid.NewGuid(),
+            Guid.Parse(dataElement.Id)
+        );
+
+        // Assert
+        Assert.NotNull(throughOwner);
+        Assert.Null(throughOther);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -2219,7 +2242,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Act
         DataElementInternal readDataelement = await dataElementFixture.DataRepo.Read(
-            Guid.Empty,
+            dataElement.InstanceGuid,
             dataElement.Id
         );
 

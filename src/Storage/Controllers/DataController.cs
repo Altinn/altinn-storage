@@ -1465,11 +1465,6 @@ public class DataController : StorageControllerBase
             return Ok(new FileScanTarget(FileScanTargetStatus.Deleted));
         }
 
-        if (dataElement.InstanceGuid != instanceGuid)
-        {
-            return NotFound($"Data element {dataGuid} does not belong to instance {instanceGuid}.");
-        }
-
         if (!string.Equals(dataElement.BlobVersionId, blobVersionId, StringComparison.Ordinal))
         {
             return Ok(new FileScanTarget(FileScanTargetStatus.Superseded));

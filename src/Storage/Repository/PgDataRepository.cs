@@ -197,7 +197,8 @@ public class PgDataRepository(ILogger<PgDataRepository> logger, NpgsqlDataSource
             dataElement = await ReadDataElementAsync(reader, "element", cancellationToken);
         }
 
-        return dataElement;
+        // The query finds the element by its id alone. An element of another instance is treated as missing.
+        return dataElement?.InstanceGuid == instanceGuid ? dataElement : null;
     }
 
     /// <inheritdoc/>
