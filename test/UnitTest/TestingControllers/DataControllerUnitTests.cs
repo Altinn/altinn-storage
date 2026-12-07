@@ -1275,8 +1275,11 @@ public class DataControllerUnitTests
     public async Task Get_WhenInstanceReadAuthorizationFails_IgnoresMalformedIfMatch()
     {
         HeaderDictionary requestHeaders = new() { [HeaderNames.IfMatch] = "*" };
-        (DataController testController, Mock<IDataRepository> dataRepositoryMock, _) =
-            GetTestController(["/isRead"], requestHeaders: requestHeaders, authorized: false);
+        (
+            DataController testController,
+            Mock<IDataRepository> dataRepositoryMock,
+            Mock<IBlobRepository> blobRepositoryMock
+        ) = GetTestController(["/isRead"], requestHeaders: requestHeaders, authorized: false);
 
         ActionResult result = await testController.Get(
             12345,
@@ -1285,15 +1288,81 @@ public class DataControllerUnitTests
             CancellationToken.None
         );
 
-        ProblemDetails forbiddenProblem = await ProblemAsserts.AssertProblemAsync(
-            result,
-            StatusCodes.Status403Forbidden
+        await ProblemAsserts.AssertProblemAsync(result, StatusCodes.Status403Forbidden);
+        VerifyNoContentReadSideEffects(dataRepositoryMock, blobRepositoryMock);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Get_WhenDataTypeRequiresReadAction_AsksReadAndTheActionInOneRequest(
+        bool readPermitted,
+        bool dataTypeActionPermitted
+    )
+    {
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            (question.Action == "read" ? readPermitted : dataTypeActionPermitted)
+                ? PdpMockExtensions.Permit
+                : PdpMockExtensions.Deny
         );
-        dataRepositoryMock.Verify(
-            repository =>
-                repository.Read(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
-            Times.Never
+        (
+            DataController testController,
+            Mock<IDataRepository> dataRepositoryMock,
+            var blobRepositoryMock
+        ) = GetTestController(["/isRead"], dataTypeReadAction: "sensitiveRead", pdpMock: pdp);
+
+        ActionResult result = await testController.Get(
+            12345,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            CancellationToken.None
         );
+
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked("read", Times.Once());
+        pdp.VerifyAsked("sensitiveRead", Times.Once());
+        if (readPermitted && dataTypeActionPermitted)
+        {
+            Assert.IsType<FileStreamResult>(result);
+        }
+        else
+        {
+            await ProblemAsserts.AssertProblemAsync(result, StatusCodes.Status403Forbidden);
+            VerifyNoContentReadSideEffects(dataRepositoryMock, blobRepositoryMock);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Get_MissingDataElement_IsNotFoundOnlyForAReader(bool authorized)
+    {
+        (DataController testController, Mock<IDataRepository> dataRepositoryMock, _) =
+            GetTestController(["/isRead"], authorized: authorized);
+        dataRepositoryMock
+            .Setup(d => d.Read(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DataElementInternal)null);
+
+        ActionResult result = await testController.Get(
+            12345,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            CancellationToken.None
+        );
+
+        if (authorized)
+        {
+            ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+                result,
+                StatusCodes.Status404NotFound
+            );
+            Assert.Equal("data_element_not_found", problem.Type);
+        }
+        else
+        {
+            await ProblemAsserts.AssertProblemAsync(result, StatusCodes.Status403Forbidden);
+        }
     }
 
     [Fact]
@@ -3533,7 +3602,9 @@ public class DataControllerUnitTests
         bool dataTypeWriteAuthorized = true,
         string currentTask = null,
         bool processEnded = false,
-        bool dataElementLocked = false
+        bool dataElementLocked = false,
+        string dataTypeReadAction = null,
+        Mock<IPDP> pdpMock = null
     )
     {
         allocatedBlobVersionId ??= BlobVersionId.Encode(Guid.CreateVersion7());
@@ -3547,7 +3618,7 @@ public class DataControllerUnitTests
         dataServiceMock ??= new();
 
         // A data type that the user may not write requires "sign", which the PDP denies.
-        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupDecisions(question =>
+        pdpMock ??= new Mock<IPDP>().SetupDecisions(question =>
             authorized && question.Action != "sign"
                 ? PdpMockExtensions.Permit
                 : PdpMockExtensions.Deny
@@ -3761,6 +3832,7 @@ public class DataControllerUnitTests
                                 },
                                 TaskIds = dataTypeTaskIds,
                                 ActionRequiredToWrite = dataTypeWriteAuthorized ? null : "sign",
+                                ActionRequiredToRead = dataTypeReadAction,
                             },
                         ],
                     }
@@ -3939,7 +4011,9 @@ public class DataControllerUnitTests
             AuthorizationServiceFactory.Create(
                 pdpMock,
                 instanceRepositoryMock,
-                httpContextMock.Object
+                httpContextMock.Object,
+                dataRepository: dataRepositoryMock.Object,
+                applicationRepository: applicationRepositoryMock.Object
             )
         )
         {
