@@ -1,9 +1,10 @@
-CREATE OR REPLACE FUNCTION storage.applyinstancemutation(
+CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v2(
     _instanceguid UUID,
     _instanceinternalid BIGINT,
     _expectedinstanceversion INT,
     _expectedprocessstateversion INT,
     _idempotencykey UUID,
+    _callerresult TEXT,
     _lastchanged TIMESTAMPTZ,
     _lastchangedby TEXT,
     _createelements JSONB,
@@ -16,6 +17,7 @@ CREATE OR REPLACE FUNCTION storage.applyinstancemutation(
     RETURNS TABLE (
         replayed BOOLEAN,
         createddataelementids TEXT[],
+        callerresult TEXT,
         id BIGINT,
         instance JSONB,
         instanceversion INT,
@@ -30,6 +32,7 @@ DECLARE
     _currentprocessstateversion INT;
     _currentprocessstatus TEXT;
     _replaycreateddataelementids TEXT[];
+    _replaycallerresult TEXT;
     _committedcreateddataelementids TEXT[];
     _updatedids UUID[];
     _deletedids UUID[];
@@ -44,7 +47,7 @@ BEGIN
     -- storage.raiseinstancemutationerror:
     --   instance_not_found              the instance row is gone
     --   idempotent replay               a mutation already committed under this key returns its original result instead of applying again
-    --   instance_hard_deleted           the instance was hard-deleted while a workflow held it
+    --   instance_hard_deleted           the instance was hard-deleted while a workflow held it, or a workflow claims a hard-deleted instance
     --   instance_version_mismatch       caller-supplied fences, checked before any other
     --   process_state_version_mismatch  state the instance is in
     --   process_status_conflict         unfenced callers only: a non-idle process takes no writes
@@ -105,32 +108,39 @@ BEGIN
     IF _idempotencykey IS NOT NULL AND _expectedinstanceversion IS NOT NULL
     THEN
         INSERT INTO storage.instance_mutation_idempotency
-            (instance, previous_instance_version, idempotency_key, produced_instance_version, created_data_element_ids)
+            (instance, previous_instance_version, idempotency_key, produced_instance_version, created_data_element_ids, caller_result)
         VALUES
-            (_instanceguid, _expectedinstanceversion, _idempotencykey, _newinstanceversion, _committedcreateddataelementids)
+            (_instanceguid, _expectedinstanceversion, _idempotencykey, _newinstanceversion, _committedcreateddataelementids, _callerresult)
         ON CONFLICT (idempotency_key) DO NOTHING;
 
         IF NOT FOUND
         THEN
-            _replaycreateddataelementids := storage.tryreplayinstancemutation(
+            SELECT replay.createddataelementids, replay.callerresult
+            INTO _replaycreateddataelementids, _replaycallerresult
+            FROM storage.tryreplayinstancemutation_v2(
                 _idempotencykey,
                 _instanceguid,
                 _expectedinstanceversion,
                 _currentinstanceversion,
-                _currentprocessstateversion);
+                _currentprocessstateversion) replay;
 
             RETURN QUERY
-                SELECT true, _replaycreateddataelementids, r.id, r.instance, r.instanceversion, r.processstateversion, r.element, r.currentblobversion
+                SELECT true, _replaycreateddataelementids, _replaycallerresult, r.id, r.instance, r.instanceversion, r.processstateversion, r.element, r.currentblobversion
                 FROM storage.readinstance_v2(_instanceguid) r;
             RETURN;
         END IF;
     END IF;
 
-    -- A hard-deleted instance whose process is idle still takes writes, so that an app that
-    -- hard-deletes on process end can record what follows. One that is not idle was given
-    -- up while a workflow held it, and that workflow must not go on writing to it.
-    IF _currentprocessstatus <> 'idle'
-        AND COALESCE((_composedinstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+    -- A hard-deleted instance whose process is idle still takes writes that leave it idle, so
+    -- that an app that hard-deletes on process end can record what follows. One that is not idle
+    -- was given up while a workflow held it, and that workflow must not go on writing to it. No
+    -- workflow may claim a hard-deleted instance either, since none of its later writes could
+    -- follow, its release included.
+    IF COALESCE((_composedinstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+        AND (
+            _currentprocessstatus <> 'idle'
+            OR COALESCE(NULLIF(_instanceupdate -> 'process', 'null'::JSONB) ->> 'Status', 'idle') <> 'idle'
+        )
     THEN
         CALL storage.raiseinstancemutationerror(
             'instance_hard_deleted',
@@ -342,7 +352,7 @@ BEGIN
             AND dataelementblobversion.detachedat IS NULL;
     END IF;
 
-    -- The upfront instance-version prediction is the any-operations signal.
+    -- The predicted version tells whether the instance row changes; a caller result alone leaves it.
     IF _newinstanceversion <> _currentinstanceversion
     THEN
         IF _composedinstance -> 'Status' ->> 'ReadStatus' = '1'
@@ -420,7 +430,7 @@ BEGIN
     END IF;
 
     RETURN QUERY
-        SELECT false, _committedcreateddataelementids, r.id, r.instance, r.instanceversion, r.processstateversion, r.element, r.currentblobversion
+        SELECT false, _committedcreateddataelementids, _callerresult, r.id, r.instance, r.instanceversion, r.processstateversion, r.element, r.currentblobversion
         FROM storage.readinstance_v2(_instanceguid) r;
 END;
 $BODY$;

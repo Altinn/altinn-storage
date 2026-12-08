@@ -663,6 +663,46 @@ public class InstanceTests : IClassFixture<InstanceFixture>
         Assert.Equal(JsonSerializer.Serialize(updated), JsonSerializer.Serialize(persisted));
     }
 
+    [Theory]
+    [InlineData(ProcessStatus.Processing, false)]
+    [InlineData(ProcessStatus.Idle, true)]
+    public async Task Instance_UpdateDataValues_HardDeletedInstance_WritesOnlyWhenItsProcessIsIdle(
+        ProcessStatus processStatus,
+        bool written
+    )
+    {
+        InstanceInternal input = TestData.Instance_1_1.Clone().FromApiModel();
+        input.Process.Status = processStatus;
+        InstanceInternal instance = await _instanceFixture.InstanceRepo.Create(
+            input,
+            CancellationToken.None
+        );
+        await PostgresUtil.RunSql(
+            $$"""
+            update storage.instances
+            set instance = jsonb_set(instance, '{Status,IsHardDeleted}', 'true'::jsonb)
+            where alternateid = '{{instance.Id}}'
+            """
+        );
+
+        Task<InstanceInternal> Update() =>
+            _instanceFixture.InstanceRepo.UpdateDataValues(
+                instance.Id,
+                new Dictionary<string, string> { ["dialog.id"] = "dialog-1" },
+                instance.Versions.InstanceVersion,
+                instance.Versions.ProcessStateVersion
+            );
+
+        if (written)
+        {
+            Assert.Equal("dialog-1", (await Update()).DataValues["dialog.id"]);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InstanceNotFoundException>(Update);
+        }
+    }
+
     [Fact]
     public async Task Instance_UpdateDataValues_DataValuesKeyAbsent_CreatesCollectionWithoutVersionBump()
     {
@@ -863,11 +903,12 @@ public class InstanceTests : IClassFixture<InstanceFixture>
     [Fact]
     public async Task Instance_UpdateDataValues_MissingInstance_ThrowsNotFound()
     {
-        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
-            _instanceFixture.InstanceRepo.UpdateDataValues(
-                Guid.NewGuid(),
-                new Dictionary<string, string> { ["key"] = "value" }
-            )
+        InstanceNotFoundException exception = await Assert.ThrowsAsync<InstanceNotFoundException>(
+            () =>
+                _instanceFixture.InstanceRepo.UpdateDataValues(
+                    Guid.NewGuid(),
+                    new Dictionary<string, string> { ["key"] = "value" }
+                )
         );
         Assert.Equal(HttpStatusCode.NotFound, exception.StatusCodeSuggestion);
     }
@@ -1153,12 +1194,13 @@ public class InstanceTests : IClassFixture<InstanceFixture>
         ];
 
         // Act
-        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
-            _instanceFixture.InstanceRepo.Update(
-                InstanceInternalTestFactory.Create(newInstance, [], InternalId: 0),
-                updateProperties,
-                cancellationToken: CancellationToken.None
-            )
+        InstanceNotFoundException exception = await Assert.ThrowsAsync<InstanceNotFoundException>(
+            () =>
+                _instanceFixture.InstanceRepo.Update(
+                    InstanceInternalTestFactory.Create(newInstance, [], InternalId: 0),
+                    updateProperties,
+                    cancellationToken: CancellationToken.None
+                )
         );
 
         // Assert
@@ -1176,11 +1218,12 @@ public class InstanceTests : IClassFixture<InstanceFixture>
         newInstance.Status.ReadStatus = ReadStatus.Unread;
 
         // Act
-        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
-            _instanceFixture.InstanceRepo.UpdateReadStatus(
-                InstanceInternalTestFactory.Create(newInstance, [], InternalId: 0),
-                CancellationToken.None
-            )
+        InstanceNotFoundException exception = await Assert.ThrowsAsync<InstanceNotFoundException>(
+            () =>
+                _instanceFixture.InstanceRepo.UpdateReadStatus(
+                    InstanceInternalTestFactory.Create(newInstance, [], InternalId: 0),
+                    CancellationToken.None
+                )
         );
 
         // Assert

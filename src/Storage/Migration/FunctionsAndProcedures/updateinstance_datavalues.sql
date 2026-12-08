@@ -16,14 +16,20 @@ AS $BODY$
 DECLARE
     _currentinstanceversion INT;
     _currentprocessstateversion INT;
+    _deletedwhileheld BOOLEAN;
 BEGIN
-    SELECT i.instance_version, i.process_state_version
-    INTO _currentinstanceversion, _currentprocessstateversion
+    SELECT
+        i.instance_version,
+        i.process_state_version,
+        COALESCE((i.instance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+            AND COALESCE(i.instance -> 'Process' ->> 'Status', 'idle') <> 'idle'
+    INTO _currentinstanceversion, _currentprocessstateversion, _deletedwhileheld
     FROM storage.instances i
     WHERE i.alternateid = _alternateid
     FOR UPDATE;
 
-    IF NOT FOUND THEN
+    -- An instance that was hard-deleted while a workflow held it takes no more writes.
+    IF NOT FOUND OR _deletedwhileheld THEN
         RETURN QUERY SELECT 'not_found'::TEXT, NULL::BIGINT, NULL::JSONB, NULL::INT, NULL::INT, NULL::JSONB, NULL::UUID;
         RETURN;
     END IF;
