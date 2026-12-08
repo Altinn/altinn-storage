@@ -107,7 +107,6 @@ public class SignController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Sign,
                 includeElements: true,

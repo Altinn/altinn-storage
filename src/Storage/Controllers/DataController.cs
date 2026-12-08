@@ -146,7 +146,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Write,
                 includeElements: false,
@@ -334,7 +333,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Read,
                 includeElements: false,
@@ -669,7 +667,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Read,
                 includeElements: true,
@@ -764,7 +761,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Write,
                 includeElements: false,
@@ -965,7 +961,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Write,
                 includeElements: false,
@@ -1326,7 +1321,6 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Write,
                 includeElements: false,
@@ -1624,14 +1618,7 @@ public class DataController : StorageControllerBase
         );
 
         return instance is null
-            ? (
-                null,
-                Problem(
-                    InstanceProblems.InstanceNotFound(
-                        $"Unable to find any instance with id: {instanceGuid}."
-                    )
-                )
-            )
+            ? (null, Problem(AuthorizationProblems.NotFound(instanceGuid)))
             : (instance, null);
     }
 

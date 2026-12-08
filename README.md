@@ -105,6 +105,17 @@ The Storage components can be run locally when developing/debugging. Follow the 
 The storage solution is now available locally at http://localhost:5010/.
 To access swagger use http://localhost:5010/swagger.
 
+## Loading instances in controllers
+
+Controllers get an instance through `IAuthorization` (`GetAuthorizedInstance` or `GetAuthorizedInstanceForCurrentTask`), which checks the caller's access in Altinn Authorization. An endpoint with its own access rule loads the instance with `IInstanceRepository.GetOne` and authorizes it itself; `GetOne` checks nothing.
+
+- The instance guid identifies the instance. The instance owner's party id in a route is not used to load or authorize an instance, or to build links or responses. Altinn Authorization is asked with the instance's own party. Three places still compare it: the instance lock endpoints answer 404 for an instance of another party, instance events `Post` checks that the `instanceId` in its body names the instance in the route, party included, and `ProcessController.GetForAuth` answers only for the instance's own party, because Altinn Authorization takes the resource party from the instance id it asks about.
+- A missing instance is answered with 404 and a caller without access with 403. The 404 is decided without asking Altinn Authorization. Instance ids can't be guessed, so it only tells a caller that an id it already has is not deleted yet, and the Dialogporten sync adapter treats a 404 as a deleted instance.
+- Before changing an instance with the repository's write methods, get it through `IAuthorization`.
+- `GetInstancesFromQuery` doesn't authorize the instances it returns. An endpoint that searches must authorize the caller and the results itself: instance search filters the results, and messagebox search is limited to the sync adapter.
+- These endpoints load with `GetOne` and apply their own rule: process next (`PutProcess` and `PutInstanceAndEvents`, after the version checks), `UpdateSubstatus` (the app that owns the instance), the instance lock endpoints (the route's party, then the current task or the lock token), `DataController.GetBlobVersion` (the app that owns the instance) and `DataLockController.Unlock` (several actions).
+- Only these other endpoints use `GetOne` directly. Most are not called on behalf of a party: `CleanupController`, `ContentOnDemandController`, `MigrationController`, `StudioInstancesController`, and `ProcessController.GetForAuth`, which Altinn Authorization calls to read the process state it bases its decisions on. `MessageBoxInstancesController.GetMessageBoxInstance` is called for end users through API Management, and authorizes the instance as a messagebox instance itself.
+
 ## Git blame
 This repo has had a few commits that changes lots of files in insignificant ways (csharpier and file-scoped namespaces), that changed a lot of lines so if you keep seeing the same huge commit in git blame, we recommend the following command in the root of the repo.
 

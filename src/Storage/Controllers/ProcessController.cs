@@ -32,7 +32,6 @@ public class ProcessController : StorageControllerBase
     private readonly IInstanceEventRepository _instanceEventRepository;
     private readonly IInstanceMutationRepository _instanceMutationRepository;
     private readonly string _storageBaseAndHost;
-    private readonly IProcessAuthorizer _processAuthorizer;
     private readonly IInstanceEventService _instanceEventService;
     private readonly IProcessDataCleanupService _processDataCleanupService;
     private readonly IApplicationService _applicationService;
@@ -47,7 +46,6 @@ public class ProcessController : StorageControllerBase
     /// <param name="instanceEventRepository">the instance event repository service</param>
     /// <param name="instanceMutationRepository">the aggregate instance mutation repository</param>
     /// <param name="generalsettings">the general settings</param>
-    /// <param name="processAuthorizer">the process authorizer</param>
     /// <param name="instanceEventService">the instance event service</param>
     /// <param name="processDataCleanupService">the process data cleanup service</param>
     /// <param name="applicationService">the application service</param>
@@ -59,7 +57,6 @@ public class ProcessController : StorageControllerBase
         IInstanceEventRepository instanceEventRepository,
         IInstanceMutationRepository instanceMutationRepository,
         IOptions<GeneralSettings> generalsettings,
-        IProcessAuthorizer processAuthorizer,
         IInstanceEventService instanceEventService,
         IProcessDataCleanupService processDataCleanupService,
         IApplicationService applicationService,
@@ -72,7 +69,6 @@ public class ProcessController : StorageControllerBase
         _instanceEventRepository = instanceEventRepository;
         _instanceMutationRepository = instanceMutationRepository;
         _storageBaseAndHost = $"{generalsettings.Value.Hostname}/storage/api/v1/";
-        _processAuthorizer = processAuthorizer;
         _instanceEventService = instanceEventService;
         _processDataCleanupService = processDataCleanupService;
         _applicationService = applicationService;
@@ -130,7 +126,8 @@ public class ProcessController : StorageControllerBase
             return Problem(preconditionProblem);
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
+        // Process next is authorized below, after the version checks.
+        InstanceInternal? existingInstance = await _instanceRepository.GetOne(
             instanceGuid,
             true,
             cancellationToken
@@ -138,7 +135,7 @@ public class ProcessController : StorageControllerBase
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return Problem(AuthorizationProblems.NotFound(instanceGuid));
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -175,7 +172,7 @@ public class ProcessController : StorageControllerBase
         }
 
         if (
-            await _processAuthorizer.AuthorizeProcessNext(existingInstance, processState) is
+            await _authorizationService.AuthorizeProcessNext(existingInstance, processState) is
             { } processNextProblem
         )
         {
@@ -289,7 +286,8 @@ public class ProcessController : StorageControllerBase
             );
         }
 
-        InstanceInternal existingInstance = await _instanceRepository.GetOne(
+        // Process next is authorized below, after the version checks.
+        InstanceInternal? existingInstance = await _instanceRepository.GetOne(
             instanceGuid,
             true,
             cancellationToken
@@ -297,7 +295,7 @@ public class ProcessController : StorageControllerBase
 
         if (existingInstance is null)
         {
-            return NotFound();
+            return Problem(AuthorizationProblems.NotFound(instanceGuid));
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -381,7 +379,7 @@ public class ProcessController : StorageControllerBase
         ProcessState processState = processStateUpdate.State;
 
         if (
-            await _processAuthorizer.AuthorizeProcessNext(existingInstance, processState) is
+            await _authorizationService.AuthorizeProcessNext(existingInstance, processState) is
             { } processNextProblem
         )
         {
@@ -533,7 +531,6 @@ public class ProcessController : StorageControllerBase
     )
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
             AuthorizationActions.Read,
             includeElements: false,

@@ -104,7 +104,6 @@ public class InstanceEventsController : StorageControllerBase
 
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Read,
                 includeElements: false,
@@ -161,7 +160,6 @@ public class InstanceEventsController : StorageControllerBase
     )
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
             AuthorizationActions.Read,
             includeElements: false,
@@ -247,7 +245,6 @@ public class InstanceEventsController : StorageControllerBase
         }
 
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
             AuthorizationActions.Read,
             includeElements: false,

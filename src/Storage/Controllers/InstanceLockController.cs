@@ -22,14 +22,14 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </remarks>
 /// <param name="instanceRepository">the instance repository handler</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
-/// <param name="processAuthorizer">the process authorizer</param>
+/// <param name="authorizationService">authorizes work on the instance's current task</param>
 /// <param name="logger">the logger</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/lock")]
 [ApiController]
 public class InstanceLockController(
     IInstanceRepository instanceRepository,
     IInstanceLockRepository instanceLockRepository,
-    IProcessAuthorizer processAuthorizer,
+    IAuthorization authorizationService,
     ILogger<InstanceLockController> logger
 ) : StorageControllerBase
 {
@@ -107,7 +107,7 @@ public class InstanceLockController(
             );
         }
 
-        if (await processAuthorizer.AuthorizeInstanceLock(instance) is { } lockProblem)
+        if (await authorizationService.AuthorizeCurrentTask(instance) is { } lockProblem)
         {
             if (lockProblem.Status == StatusCodes.Status403Forbidden)
             {

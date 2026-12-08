@@ -373,7 +373,7 @@ public class InstancesControllerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal("instance_not_found", problem.Type);
-        Assert.Equal($"Unable to find instance {instanceGuid}", problem.Detail);
+        Assert.Equal($"Unable to find instance {instanceGuid}.", problem.Detail);
         pdpMock.Verify(
             pdp =>
                 pdp.GetDecisionForRequest(
@@ -1859,8 +1859,7 @@ public class InstancesControllerTests : IAsyncLifetime
             Mock.Of<IInstanceEventService>(),
             Mock.Of<IRegisterService>(),
             Mock.Of<IApplicationService>(),
-            Options.Create(new Altinn.Platform.Storage.Configuration.GeneralSettings()),
-            Mock.Of<IProcessAuthorizer>()
+            Options.Create(new Altinn.Platform.Storage.Configuration.GeneralSettings())
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -3585,21 +3584,20 @@ public class InstancesControllerTests : IAsyncLifetime
         repository
             .Setup(repo => repo.GetOne(instance.Id, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(instance);
-        var authorizer = new Mock<IProcessAuthorizer>(MockBehavior.Strict);
-        authorizer
-            .Setup(auth => auth.AuthorizeDataValuesUpdate(instance, true))
-            .ReturnsAuthorization(true);
         DefaultHttpContext httpContext = new();
         return new InstancesController(
             repository.Object,
             Mock.Of<IPartiesWithInstancesClient>(),
             NullLogger<InstancesController>.Instance,
-            AuthorizationServiceFactory.Create(new Mock<IPDP>(), repository, httpContext),
+            AuthorizationServiceFactory.Create(
+                new Mock<IPDP>().SetupPermit(),
+                repository,
+                httpContext
+            ),
             Mock.Of<IInstanceEventService>(),
             Mock.Of<IRegisterService>(),
             Mock.Of<IApplicationService>(),
-            Options.Create(new GeneralSettings()),
-            authorizer.Object
+            Options.Create(new GeneralSettings())
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -3722,13 +3720,6 @@ public class InstancesControllerTests : IAsyncLifetime
         applicationService
             .Setup(service => service.GetApplicationOrErrorAsync(internalInstance.AppId))
             .ReturnsAsync((new Application { Id = internalInstance.AppId }, null));
-        Mock<IProcessAuthorizer> processAuthorizer = new(MockBehavior.Strict);
-        processAuthorizer
-            .Setup(authorizer => authorizer.AuthorizePresentationTextsUpdate(internalInstance))
-            .ReturnsAuthorization(true);
-        processAuthorizer
-            .Setup(authorizer => authorizer.AuthorizeDataValuesUpdate(internalInstance, true))
-            .ReturnsAuthorization(true);
         DefaultHttpContext httpContext = new()
         {
             User = new ClaimsPrincipal(
@@ -3753,8 +3744,7 @@ public class InstancesControllerTests : IAsyncLifetime
             instanceEventService.Object,
             Mock.Of<IRegisterService>(),
             applicationService.Object,
-            Options.Create(new GeneralSettings { Hostname = "https://storage.test" }),
-            processAuthorizer.Object
+            Options.Create(new GeneralSettings { Hostname = "https://storage.test" })
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
