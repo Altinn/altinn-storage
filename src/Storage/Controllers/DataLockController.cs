@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -80,6 +81,7 @@ public class DataLockController : StorageControllerBase
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceGuid,
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken
             );
@@ -160,6 +162,7 @@ public class DataLockController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject],
+                ScopeAccess.Write,
                 includeElements: false,
                 cancellationToken
             );

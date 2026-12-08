@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
@@ -132,10 +133,17 @@ public class ProcessController : StorageControllerBase
             true,
             cancellationToken
         );
-
-        if (existingInstance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                existingInstance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return Problem(AuthorizationProblems.NotFound(instanceGuid));
+            return Problem(scopeProblem);
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -292,10 +300,17 @@ public class ProcessController : StorageControllerBase
             true,
             cancellationToken
         );
-
-        if (existingInstance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                existingInstance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return Problem(AuthorizationProblems.NotFound(instanceGuid));
+            return Problem(scopeProblem);
         }
 
         StorageVersions currentVersions = existingInstance.Versions;
@@ -533,6 +548,7 @@ public class ProcessController : StorageControllerBase
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
             instanceGuid,
             [AuthorizationActions.Read],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true

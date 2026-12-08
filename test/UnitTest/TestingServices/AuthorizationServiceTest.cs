@@ -83,6 +83,7 @@ public class AuthorizationServiceTest
     [InlineData("altinn:storage/instances.syncadapter", true)]
     [InlineData("altinn:instances.read altinn:storage/instances.syncadapter", true)]
     [InlineData("altinn:storage/instances.syncadapterX", false)]
+    [InlineData("altinn:storage/instances.syncadapter.read", false)]
     [InlineData("xaltinn:storage/instances.syncadapter", false)]
     [InlineData("ALTINN:STORAGE/INSTANCES.SYNCADAPTER", false)]
     [InlineData("altinn:instances.read", false)]
@@ -871,6 +872,7 @@ public class AuthorizationServiceTest
             sut.GetAuthorizedInstance(
                 Guid.NewGuid(),
                 [],
+                ScopeAccess.Read,
                 includeElements: false,
                 CancellationToken.None
             )
@@ -1159,6 +1161,7 @@ public class AuthorizationServiceTest
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instance.Id,
             [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject],
+            ScopeAccess.Write,
             includeElements: false,
             CancellationToken.None
         );
@@ -1196,6 +1199,7 @@ public class AuthorizationServiceTest
         (InstanceInternal result, _) = await sut.GetAuthorizedInstance(
             instance.Id,
             [AuthorizationActions.Read, AuthorizationActions.Delete],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true
@@ -1485,6 +1489,7 @@ public class AuthorizationServiceTest
         await sut.GetAuthorizedInstance(
             instance.Id,
             ["read"],
+            ScopeAccess.Read,
             includeElements: false,
             cancellation.Token
         );
@@ -1518,6 +1523,7 @@ public class AuthorizationServiceTest
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
             ["read"],
+            ScopeAccess.Read,
             true,
             CancellationToken.None
         );
@@ -1550,6 +1556,7 @@ public class AuthorizationServiceTest
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
             ["write"],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None
         );
@@ -1584,6 +1591,7 @@ public class AuthorizationServiceTest
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
             ["read"],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: syncAdapterBypass
@@ -1593,6 +1601,166 @@ public class AuthorizationServiceTest
         Assert.Equal(StatusCodes.Status404NotFound, problem?.Status);
         Assert.Null(result);
         pdp.VerifyNotAsked();
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstance_MissingScope_RefusedWithoutPdp()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instance = CreateDomainInstance(instanceGuid);
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdp = new(MockBehavior.Strict);
+        ProblemDetails scopeProblem = AuthorizationProblems.InsufficientScope(
+            ScopeAccess.Read,
+            [InstanceScopeAuthorizer.InstancesRead]
+        );
+        Mock<IInstanceScopeAuthorizer> scopeAuthorizer = new();
+        scopeAuthorizer
+            .Setup(s =>
+                s.AuthorizeInstance(
+                    instance,
+                    It.IsAny<ScopeAccess>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(scopeProblem);
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext,
+            scopeAuthorizer: scopeAuthorizer.Object
+        );
+
+        // Act
+        (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
+            instanceGuid,
+            ["read"],
+            ScopeAccess.Read,
+            true,
+            CancellationToken.None
+        );
+
+        // Assert
+        Assert.Same(scopeProblem, problem);
+        Assert.Null(result);
+        pdp.VerifyNotAsked();
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForCurrentTask_MissingScope_RefusedWithoutPdp()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instance = CreateDomainInstance(instanceGuid);
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instanceGuid, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdp = new(MockBehavior.Strict);
+        ProblemDetails scopeProblem = AuthorizationProblems.InsufficientScope(
+            ScopeAccess.Write,
+            [InstanceScopeAuthorizer.InstancesWrite]
+        );
+        Mock<IInstanceScopeAuthorizer> scopeAuthorizer = new();
+        scopeAuthorizer
+            .Setup(s =>
+                s.AuthorizeInstance(
+                    instance,
+                    It.IsAny<ScopeAccess>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(scopeProblem);
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext,
+            scopeAuthorizer: scopeAuthorizer.Object
+        );
+
+        // Act
+        (InstanceInternal result, ProblemDetails problem) =
+            await sut.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                ScopeAccess.Write,
+                includeElements: false,
+                CancellationToken.None
+            );
+
+        // Assert
+        Assert.Same(scopeProblem, problem);
+        Assert.Null(result);
+        pdp.VerifyNotAsked();
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstanceForCurrentTask_PdpDenies_WithholdsInstance()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instanceGuid, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateDomainInstance(instanceGuid));
+        Mock<IPDP> pdp = new();
+        pdp.SetupDecision(PdpMockExtensions.Deny);
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext
+        );
+
+        // Act
+        (InstanceInternal result, ProblemDetails problem) =
+            await sut.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                ScopeAccess.Write,
+                includeElements: false,
+                CancellationToken.None
+            );
+
+        // Assert
+        Assert.Equal(StatusCodes.Status403Forbidden, problem?.Status);
+        Assert.Equal("instance_forbidden", problem?.Type);
+        Assert.Null(result);
+        pdp.VerifyRequests(Times.Once());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuthorizeScopes_WithoutAScopeProblem_IsNotFoundOnlyForAMissingInstance(
+        bool exists
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instance = exists ? CreateDomainInstance(instanceGuid) : null;
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            new Mock<IPDP>(MockBehavior.Strict),
+            new Mock<IInstanceRepository>(MockBehavior.Strict),
+            _httpContext
+        );
+
+        // Act
+        ProblemDetails problem = await sut.AuthorizeScopes(
+            instance,
+            instanceGuid,
+            ScopeAccess.Read,
+            CancellationToken.None
+        );
+
+        // Assert
+        Assert.Equal(exists ? null : StatusCodes.Status404NotFound, problem?.Status);
+        Assert.Equal(exists ? null : "instance_not_found", problem?.Type);
     }
 
     /// <summary>

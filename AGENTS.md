@@ -80,5 +80,5 @@ The solution file is `Altinn.Platform.Storage.slnx` (XML-based `.slnx` format �
 - Mock external dependencies using `Moq`
 - Follow the Arrange, Act, Assert pattern
 - Place test files in the same folder structure as the source files
-- Some tests use **Verify** snapshots (`*.verified.txt`) — update the snapshot when output changes (e.g. the `AspNetCoreMetricsEnricher` actions snapshot when adding endpoints)
+- Some tests use **Verify** snapshots (`*.verified.txt`) — update the snapshot when output changes (e.g. the `ScopeCheckTests.Enforce_InstanceEndpoints_ScopeLevels` snapshot when adding instance endpoints)
 - Use `PostgresUtil.FreezeTime(...)` to override `now()`/`clock_timestamp()` for deterministic time-based tests

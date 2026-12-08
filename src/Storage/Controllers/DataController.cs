@@ -512,14 +512,22 @@ public class DataController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal instance, ActionResult instanceError) = await GetInstanceAsync(
+        InstanceInternal instance = await _instanceRepository.GetOne(
             instanceGuid,
             false,
             cancellationToken
         );
-        if (instance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Read,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return instanceError;
+            return Problem(scopeProblem);
         }
 
         // Only the app owner reads blob versions.
@@ -654,6 +662,7 @@ public class DataController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -1563,23 +1572,6 @@ public class DataController : StorageControllerBase
         return application is null
             ? (null, Problem(InstanceProblems.ApplicationNotFound(appId)))
             : (application, null);
-    }
-
-    private async Task<(InstanceInternal Instance, ActionResult ErrorMessage)> GetInstanceAsync(
-        Guid instanceGuid,
-        bool includeDataelements,
-        CancellationToken cancellationToken
-    )
-    {
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            includeDataelements,
-            cancellationToken
-        );
-
-        return instance is null
-            ? (null, Problem(AuthorizationProblems.NotFound(instanceGuid)))
-            : (instance, null);
     }
 
     private async Task<(

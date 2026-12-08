@@ -10,6 +10,7 @@ using System.Web;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Exceptions;
@@ -41,6 +42,7 @@ namespace Altinn.Platform.Storage.Controllers;
 public class InstancesController : StorageControllerBase
 {
     private readonly IInstanceRepository _instanceRepository;
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer;
     private readonly IPartiesWithInstancesClient _partiesWithInstancesClient;
     private readonly ILogger _logger;
     private readonly IAuthorization _authorizationService;
@@ -61,6 +63,7 @@ public class InstancesController : StorageControllerBase
     /// <param name="registerService">the instance register service.</param>
     /// <param name="applicationService">the application service.</param>
     /// <param name="settings">the general settings.</param>
+    /// <param name="scopeAuthorizer">checks the API scopes of instantiation and search.</param>
     public InstancesController(
         IInstanceRepository instanceRepository,
         IPartiesWithInstancesClient partiesWithInstancesClient,
@@ -69,10 +72,12 @@ public class InstancesController : StorageControllerBase
         IInstanceEventService instanceEventService,
         IRegisterService registerService,
         IApplicationService applicationService,
-        IOptions<GeneralSettings> settings
+        IOptions<GeneralSettings> settings,
+        IInstanceScopeAuthorizer scopeAuthorizer
     )
     {
         _instanceRepository = instanceRepository;
+        _scopeAuthorizer = scopeAuthorizer;
         _partiesWithInstancesClient = partiesWithInstancesClient;
         _logger = logger;
         _storageBaseAndHost = $"{settings.Value.Hostname}/storage/api/v1/";
@@ -117,6 +122,19 @@ public class InstancesController : StorageControllerBase
                 detail: "Both InstanceOwner.PartyId and InstanceOwnerIdentifier cannot be present at the same time.",
                 statusCode: StatusCodes.Status400BadRequest
             );
+        }
+
+        if (
+            // A search needs the built-in scopes, also with an app id. Apps' own scopes are not checked.
+            await _scopeAuthorizer.AuthorizeApplication(
+                null,
+                ScopeAccess.Read,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
         }
 
         bool hasSyncAdapterScope = _authorizationService.HasSyncAdapterScope();
@@ -287,6 +305,7 @@ public class InstancesController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -326,6 +345,7 @@ public class InstancesController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -386,6 +406,18 @@ public class InstancesController : StorageControllerBase
         if (appInfoProblem is not null)
         {
             return Problem(appInfoProblem);
+        }
+
+        if (
+            await _scopeAuthorizer.AuthorizeApplication(
+                appInfo.Id,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
         }
 
         // Checking that user is authorized to instantiate.
@@ -564,6 +596,7 @@ public class InstancesController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Delete],
+                ScopeAccess.Write,
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -711,6 +744,7 @@ public class InstancesController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Complete],
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken
             );
@@ -832,6 +866,7 @@ public class InstancesController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -943,9 +978,17 @@ public class InstancesController : StorageControllerBase
             true,
             cancellationToken
         );
-        if (instance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return Problem(AuthorizationProblems.NotFound(instanceGuid));
+            return Problem(scopeProblem);
         }
 
         if (!instance.Org.Equals(org))
@@ -1076,6 +1119,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceGuid,
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken
             );
@@ -1200,6 +1244,7 @@ public class InstancesController : StorageControllerBase
         (_, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstanceForCurrentTask(
                 instanceGuid,
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true

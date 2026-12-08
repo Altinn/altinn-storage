@@ -17,6 +17,22 @@ public static class PrincipalUtil
     public const string AltinnCoreClaimTypesOrgNumber = "urn:altinn:orgNumber";
     public const string AltinnPortalUserScope = "altinn:portal/enduser";
 
+    /// <summary>
+    /// The scopes of user and system user tokens when a test passes none: the built-in instance scopes, so
+    /// the scope check passes at every enforcement level.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultUserScopes =
+    [
+        "altinn:instances.read",
+        "altinn:instances.write",
+    ];
+
+    /// <summary>
+    /// The scope claim of service owner tokens when a test passes none.
+    /// </summary>
+    public const string DefaultOrgScope =
+        "altinn:serviceowner/instances.read altinn:serviceowner/instances.write";
+
     public static string GetToken(
         int userId,
         int partyId,
@@ -76,12 +92,9 @@ public static class PrincipalUtil
         );
         var claimScopes = new HashSet<string>();
 
-        if (scopes is not null)
+        foreach (string scope in scopes ?? DefaultUserScopes)
         {
-            foreach (string scope in scopes)
-            {
-                claimScopes.Add(scope.Trim());
-            }
+            claimScopes.Add(scope.Trim());
         }
 
         if (claimScopes.Count > 0)
@@ -99,7 +112,7 @@ public static class PrincipalUtil
     public static string GetOrgToken(
         string org,
         int orgNumber = 111111111,
-        string scope = "altinn:appdeploy"
+        string scope = DefaultOrgScope
     )
     {
         List<Claim> claims = new List<Claim>();
@@ -167,12 +180,9 @@ public static class PrincipalUtil
             };
 
         var claimScopes = new List<string>();
-        if (scopes is not null)
+        foreach (string scope in scopes ?? DefaultUserScopes)
         {
-            foreach (string scope in scopes)
-            {
-                claimScopes.Add(scope.Trim());
-            }
+            claimScopes.Add(scope.Trim());
         }
 
         List<Claim> claims =

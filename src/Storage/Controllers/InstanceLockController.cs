@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -22,7 +23,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// </remarks>
 /// <param name="instanceRepository">the instance repository handler</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
-/// <param name="authorizationService">authorizes work on the instance's current task</param>
+/// <param name="authorizationService">checks the API scopes and authorizes work on the instance's current task</param>
 /// <param name="logger">the logger</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/lock")]
 [ApiController]
@@ -93,13 +94,25 @@ public class InstanceLockController(
             );
         }
 
-        InstanceInternal instance = await instanceRepository.GetOne(
+        InstanceInternal? instance = await instanceRepository.GetOne(
             instanceGuid,
             false,
             cancellationToken
         );
+        if (
+            await authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
+        }
 
-        if (instance is null || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
+        if (instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
         {
             return Problem(
                 detail: "Instance not found.",
@@ -197,13 +210,25 @@ public class InstanceLockController(
             );
         }
 
-        InstanceInternal instance = await instanceRepository.GetOne(
+        InstanceInternal? instance = await instanceRepository.GetOne(
             instanceGuid,
             false,
             cancellationToken
         );
+        if (
+            await authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
+        }
 
-        if (instance is null || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
+        if (instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
         {
             return Problem(
                 detail: "Instance not found.",

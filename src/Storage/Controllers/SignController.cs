@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
@@ -109,6 +110,7 @@ public class SignController : StorageControllerBase
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Sign],
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken
             );
