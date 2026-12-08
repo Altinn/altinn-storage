@@ -2671,6 +2671,7 @@ public class InstanceMutationsControllerUnitTests
     [Theory]
     [InlineData(null, "111111111", false)]
     [InlineData("12345", "12345", true)]
+    [InlineData("111111111", "111111111", false)]
     public async Task CommitMutation_FromTheApp_RecordsWhomItActsForAndReadStatus(
         string performedBy,
         string expectedChangedBy,
@@ -2736,6 +2737,87 @@ public class InstanceMutationsControllerUnitTests
         Assert.Equal(!expectedIsRead, updated.Properties.ContainsKey("/isRead"));
     }
 
+    [Fact]
+    public async Task CommitMutation_PerformedBy_InstanceEventsStillNameTheCaller()
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        Guid dataElementId = Guid.NewGuid();
+        InstanceMutationCommit capturedMutation = null;
+        DataElement existingDataElement = new()
+        {
+            Id = dataElementId.ToString(),
+            InstanceGuid = instanceGuid.ToString(),
+            DataType = _dataType,
+        };
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            CreateAggregateInstanceInternal(instanceGuid, [existingDataElement.FromApiModel(null)]),
+            CreateAggregateApplication(),
+            $$"""
+            {
+              "performedBy": "12345",
+              "createDataElements": [
+                {
+                  "dataType": "{{_dataType}}",
+                  "contentPartName": "created"
+                }
+              ],
+              "updateDataElements": [
+                {
+                  "dataElementId": "{{dataElementId}}",
+                  "contentPartName": "updated"
+                }
+              ]
+            }
+            """,
+            CreateFormFile("created"),
+            CreateFormFile("updated")
+        );
+        fixture.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity(
+                [
+                    new Claim(AltinnCoreClaimTypes.Org, _org),
+                    new Claim(AltinnCoreClaimTypes.OrgNumber, "111111111"),
+                    new Claim(AltinnCoreClaimTypes.AuthenticationLevel, "3"),
+                ],
+                "test"
+            )
+        );
+        InstanceEventService events = new(
+            Mock.Of<IInstanceEventRepository>(),
+            new HttpContextAccessor { HttpContext = fixture.HttpContext }
+        );
+        fixture
+            .InstanceEventService.Setup(service =>
+                service.BuildInstanceEvent(
+                    It.IsAny<InstanceEventType>(),
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<DataElementInternal>()
+                )
+            )
+            .Returns<InstanceEventType, InstanceInternal, DataElementInternal>(
+                events.BuildInstanceEvent
+            );
+        SetupCapturingMutationRepository(fixture, instanceGuid, mutation =>
+            capturedMutation = mutation
+        );
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal("12345", capturedMutation.LastChangedBy);
+        Assert.Equal(2, capturedMutation.InstanceEvents.Count);
+        Assert.All(capturedMutation.InstanceEvents, instanceEvent =>
+        {
+            Assert.Equal(_org, instanceEvent.User.OrgId);
+            Assert.Null(instanceEvent.User.UserId);
+        });
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("other-org")]
@@ -2774,6 +2856,10 @@ public class InstanceMutationsControllerUnitTests
     [InlineData("")]
     [InlineData("ttd")]
     [InlineData("12345678901")]
+    [InlineData("0")]
+    [InlineData("012345")]
+    [InlineData("2147483648")]
+    [InlineData("9999999999")]
     public async Task CommitMutation_PerformedByNotAUserIdOrOrgNumber_ReturnsBadRequest(
         string performedBy
     )

@@ -445,7 +445,7 @@ public class InstanceMutationsController(
             return AuthorizationProblems.Forbidden();
         }
 
-        // Only the app may say whom it acts for: it already writes the events that name the user
+        // Only the app may say whom it acts for, as it already does on the process events it sends
         if (
             mutationRequest.PerformedBy is not null
             && !authorizationService.IsCalledByApp(instance)
@@ -828,8 +828,14 @@ public class InstanceMutationsController(
         return null;
     }
 
+    // A user id is a positive int without leading zeros. An organisation number has nine digits.
     private static bool IsUserIdOrOrgNumber(string value) =>
-        value.Length is > 0 and <= 10 && value.All(char.IsAsciiDigit);
+        value.Length > 0
+        && value.All(char.IsAsciiDigit)
+        && (
+            value.Length == 9
+            || value[0] != '0' && int.TryParse(value, out int userId) && userId > 0
+        );
 
     private static bool TryFindDuplicateDataElementId(
         IEnumerable<Guid> dataElementIds,
@@ -883,8 +889,15 @@ public class InstanceMutationsController(
 
         InstanceStatus instanceStatus = null;
         DateTime lastChanged = DateTime.UtcNow;
+        // performedBy goes into createdBy and lastChangedBy only. The instance events Storage builds name the
+        // caller of the request, so the audit trail keeps who actually wrote.
         string lastChangedBy = mutationRequest.PerformedBy ?? User.GetUserOrOrgNo();
-        bool changedByOrg = mutationRequest.PerformedBy is null && User.GetOrg() == instance.Org;
+        bool changedByOrg =
+            User.GetOrg() == instance.Org
+            && (
+                mutationRequest.PerformedBy is null
+                || mutationRequest.PerformedBy == User.GetOrgNumber()
+            );
         if (mutationRequest.DeleteInstance is not null)
         {
             instanceStatus = BuildHardDeleteStatus(instance.Status, lastChanged);
