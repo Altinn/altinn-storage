@@ -126,15 +126,9 @@ public class DataLockController : StorageControllerBase
             DataElement response = updatedDataElement.DataElement.ToApiModel();
             return Created(response.Id, response);
         }
-        catch (ProcessStatusConflictException e)
+        catch (RepositoryException e) when (e.StatusCodeSuggestion.HasValue)
         {
-            return Problem(InstanceProblems.ProcessStatusConflict(e));
-        }
-        catch (RepositoryException e)
-        {
-            return e.StatusCodeSuggestion != null
-                ? StatusCode((int)e.StatusCodeSuggestion)
-                : StatusCode(500);
+            return Problem(InstanceProblems.Repository(e));
         }
     }
 
@@ -210,15 +204,9 @@ public class DataLockController : StorageControllerBase
             );
             return Ok(updatedDataElement.DataElement.ToApiModel());
         }
-        catch (ProcessStatusConflictException e)
+        catch (RepositoryException e) when (e.StatusCodeSuggestion.HasValue)
         {
-            return Problem(InstanceProblems.ProcessStatusConflict(e));
-        }
-        catch (RepositoryException e)
-        {
-            return e.StatusCodeSuggestion != null
-                ? StatusCode((int)e.StatusCodeSuggestion)
-                : StatusCode(500);
+            return Problem(InstanceProblems.Repository(e));
         }
     }
 
