@@ -74,7 +74,8 @@ public class InstancesControllerCreationIntegrationTests : IClassFixture<Instanc
             instanceEventService.Object,
             Mock.Of<IRegisterService>(),
             applicationService.Object,
-            Options.Create(new GeneralSettings { Hostname = "https://storage.test" })
+            Options.Create(new GeneralSettings { Hostname = "https://storage.test" }),
+            new ScopeAuthorizerStub()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },

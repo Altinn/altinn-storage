@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -38,6 +39,7 @@ namespace Altinn.Platform.Storage.Authorization;
 /// <param name="memoryCache">The memory cache</param>
 /// <param name="pepSettings">The settings for pep</param>
 /// <param name="instanceRepository">Repository used to load the instance an authorization decision concerns.</param>
+/// <param name="scopeAuthorizer">Checks the API scopes before Altinn Authorization is asked.</param>
 /// <param name="dataRepository">Repository used to find the data type of a data element.</param>
 /// <param name="applicationRepository">Repository used to find a data type's required actions.</param>
 public class AuthorizationService(
@@ -48,12 +50,14 @@ public class AuthorizationService(
     IMemoryCache memoryCache,
     IOptions<PepSettings> pepSettings,
     IInstanceRepository instanceRepository,
+    IInstanceScopeAuthorizer scopeAuthorizer,
     IDataRepository dataRepository,
     IApplicationRepository applicationRepository
 ) : IAuthorization
 {
     private readonly IDataRepository _dataRepository = dataRepository;
     private readonly IApplicationRepository _applicationRepository = applicationRepository;
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer = scopeAuthorizer;
     private readonly IPDP _pdp = pdp;
     private readonly IInstanceRepository _instanceRepository = instanceRepository;
     private readonly IClaimsPrincipalProvider _claimsPrincipalProvider = claimsPrincipalProvider;
@@ -273,6 +277,7 @@ public class AuthorizationService(
     public async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
         Guid instanceGuid,
         IReadOnlyList<string> actions,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
@@ -285,6 +290,7 @@ public class AuthorizationService(
 
         (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
             instanceGuid,
+            access,
             includeElements,
             cancellationToken
         );
@@ -298,10 +304,11 @@ public class AuthorizationService(
     }
 
     /// <summary>
-    /// Loads the instance for the loaders: a missing instance is the 404 problem.
+    /// Loads the instance for the loaders and checks the API scopes, see <see cref="AuthorizeScopes"/>.
     /// </summary>
     private async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> LoadInstance(
         Guid instanceGuid,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken
     )
@@ -311,10 +318,34 @@ public class AuthorizationService(
             includeElements,
             cancellationToken
         );
-        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        return instance is null
-            ? (null, AuthorizationProblems.NotFound(instanceGuid))
+        return
+            await AuthorizeScopes(instance, instanceGuid, access, cancellationToken) is { } problem
+            ? (null, problem)
             : (instance, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails?> AuthorizeScopes(
+        [NotNull] InstanceInternal? instance,
+        Guid instanceGuid,
+        ScopeAccess access,
+        CancellationToken cancellationToken
+    )
+    {
+        // [NotNull] tells callers that the instance exists when no problem is returned. With a problem, the
+        // caller answers with it and doesn't use the instance, so returning one for a null instance is fine.
+#pragma warning disable CS8777
+        if (
+            await _scopeAuthorizer.AuthorizeInstance(instance, access, cancellationToken) is
+            { } scopeProblem
+        )
+        {
+            return scopeProblem;
+        }
+
+        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
+        return instance is null ? AuthorizationProblems.NotFound(instanceGuid) : null;
+#pragma warning restore CS8777
     }
 
     /// <inheritdoc />
@@ -323,6 +354,7 @@ public class AuthorizationService(
         ProblemDetails? Problem
     )> GetAuthorizedInstanceForCurrentTask(
         Guid instanceGuid,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
@@ -330,6 +362,7 @@ public class AuthorizationService(
     {
         (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
             instanceGuid,
+            access,
             includeElements,
             cancellationToken
         );
@@ -474,6 +507,7 @@ public class AuthorizationService(
 
         (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
             instanceGuid,
+            access,
             includeElements: false,
             cancellationToken
         );
@@ -509,6 +543,7 @@ public class AuthorizationService(
     {
         (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
             instanceGuid,
+            ScopeAccess.Write,
             includeElements: false,
             cancellationToken
         );
@@ -1368,17 +1403,9 @@ public class AuthorizationService(
     }
 
     /// <inheritdoc />
-    public bool HasSyncAdapterScope()
-    {
-        string? scope = _settings.InstanceSyncAdapterScope;
-        string? contextScope = GetContextScope();
-        if (string.IsNullOrEmpty(scope) || string.IsNullOrWhiteSpace(contextScope))
-        {
-            return false;
-        }
-
-        return contextScope
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Contains(scope, StringComparer.Ordinal);
-    }
+    public bool HasSyncAdapterScope() =>
+        InstanceScopeAuthorizer.HasScope(
+            _claimsPrincipalProvider.GetUser(),
+            _settings.InstanceSyncAdapterScope
+        );
 }

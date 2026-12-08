@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
@@ -196,6 +197,7 @@ public class InstanceMutationsController(
             await authorizationService.GetAuthorizedInstance(
                 instanceGuid,
                 [AuthorizationActions.Write],
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true

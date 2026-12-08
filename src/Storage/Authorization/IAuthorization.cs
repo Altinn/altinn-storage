@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
@@ -88,6 +89,10 @@ public interface IAuthorization
     /// Loads the instance identified by <paramref name="instanceGuid"/> and authorizes the current user to perform
     /// any one of <paramref name="actions"/> on it. In order:
     /// <list type="number">
+    /// <item>The API scopes are checked against <paramref name="access"/> and the scopes the instance's app
+    /// defines, see <see cref="IInstanceScopeAuthorizer"/>. A missing instance has an unknown app, so the built-in
+    /// scopes are required. A missing scope is a 403 that lists the scopes that give access, decided without
+    /// asking Altinn Authorization.</item>
     /// <item>A missing instance is a 404, decided without asking Altinn Authorization.</item>
     /// <item>Altinn Authorization is asked about all the actions in one request, on the instance's current
     /// task. One permitted action is enough, even when it gave no decision on another. The answer for each
@@ -97,6 +102,7 @@ public interface IAuthorization
     /// </summary>
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="actions">The actions, any one of which is enough, e.g. ["read"] or ["write", "unlock"].</param>
+    /// <param name="access">The API scope level the endpoint requires, see <see cref="ScopeAccess"/>.</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="syncAdapterBypass">
@@ -106,14 +112,15 @@ public interface IAuthorization
     /// <returns>
     /// Exactly one of <c>Instance</c> and <c>Problem</c> is set. <c>Instance</c> is the loaded instance when
     /// the user is authorized and the instance exists. Otherwise <c>Problem</c> is the response to give, from
-    /// the first step above that refuses: 404 when the instance does not exist, 403 when the user is
-    /// authorized for none of the actions, and 503 when none is permitted and Altinn Authorization gave no
-    /// decision on one of them.
+    /// the first step above that refuses: 403 for a missing scope, 404 when the instance does not exist, 403
+    /// when the user is authorized for none of the actions, and 503 when none is permitted and Altinn
+    /// Authorization gave no decision on one of them.
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="actions"/> is empty.</exception>
     public Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
         Guid instanceGuid,
         IReadOnlyList<string> actions,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
@@ -124,6 +131,7 @@ public interface IAuthorization
     /// for the instance's current task, as <see cref="AuthorizeCurrentTask"/> does, instead of a single action.
     /// </summary>
     /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="access">The API scope level the endpoint requires, see <see cref="ScopeAccess"/>.</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="syncAdapterBypass">
@@ -137,9 +145,32 @@ public interface IAuthorization
         ProblemDetails? Problem
     )> GetAuthorizedInstanceForCurrentTask(
         Guid instanceGuid,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Checks the API scopes of the current request for an instance that an endpoint loaded itself with
+    /// <see cref="Repository.IInstanceRepository.GetOne"/>, as the loaders do: the scopes first, also for a
+    /// missing instance, whose app is unknown so the built-in scopes are required, and then 404 for a missing
+    /// instance. Altinn Authorization is not asked; the endpoint applies its own rule afterwards.
+    /// </summary>
+    /// <param name="instance">The loaded instance, or null when it doesn't exist. When no problem is returned, it
+    /// is not null. When a problem is returned, the caller must answer with it and not use the instance.</param>
+    /// <param name="instanceGuid">The id of the instance, for the 404.</param>
+    /// <param name="access">The API scope level the endpoint requires, see <see cref="ScopeAccess"/>.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>
+    /// Null when the endpoint may go on. Otherwise 403 <c>insufficient_scope</c> for a missing scope, or 404
+    /// <c>instance_not_found</c> for a missing instance.
+    /// </returns>
+    public Task<ProblemDetails?> AuthorizeScopes(
+        [NotNull] InstanceInternal? instance,
+        Guid instanceGuid,
+        ScopeAccess access,
+        CancellationToken cancellationToken
     );
 
     /// <summary>
@@ -233,7 +264,8 @@ public interface IAuthorization
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="dataElementId">The id of the data element.</param>
     /// <param name="access">Whether the endpoint reads or writes the data element (<see cref="ScopeAccess.Read"/> or
-    /// <see cref="ScopeAccess.Write"/>), and so which of the data type's actions it needs.</param>
+    /// <see cref="ScopeAccess.Write"/>), and so which of the data type's actions it needs. It is also the API scope
+    /// level the endpoint requires.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="syncAdapterBypass">
     /// Whether a caller with the sync adapter scope is authorized for the instance action without asking. The data
@@ -262,7 +294,8 @@ public interface IAuthorization
     /// "write" on the instance and the data type's <see cref="DataType.ActionRequiredToWrite"/>, asked about in one
     /// request as <see cref="GetAuthorizedInstanceForDataElement"/> does for writing an existing element. The app
     /// that owns the instance is authorized for the data type's action without asking. When the app or the data
-    /// type is not found, only "write" is checked, and the caller reports what is missing.
+    /// type is not found, only "write" is checked, and the caller reports what is missing. The API scope level is
+    /// always <see cref="ScopeAccess.Write"/>.
     /// </summary>
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="dataTypeId">The id of the data type of the new data element.</param>
