@@ -693,19 +693,19 @@ public class AuthorizationServiceTest
     }
 
     [Fact]
-    public async Task AuthorizeAnyOfInstanceActions_MigratedDataValues_PreservesApprovedRequestShape()
+    public async Task AuthorizeCurrentTask_MigratedDataValues_SendsTheMultiRequestShape()
     {
         InstanceInternal instance = CreateDomainInstance();
         instance.Process = null;
         instance.DataValues = new Dictionary<string, string> { ["A2ArchRef"] = "12345" };
         List<XacmlJsonRequestRoot> requests = [];
 
-        await CreateRequestCapturingService(requests)
-            .AuthorizeAnyOfInstanceActions(instance, ["read", "write"]);
+        await CreateRequestCapturingService(requests).AuthorizeCurrentTask(instance);
 
-        Assert.Equal(2, requests[0].Request.Action.Count);
+        XacmlJsonRequestRoot request = Assert.Single(requests);
+        Assert.Equal(2, request.Request.Action.Count);
         Assert.Contains(
-            requests[0].Request.Resource.SelectMany(category => category.Attribute),
+            request.Request.Resource.SelectMany(category => category.Attribute),
             attribute =>
                 attribute.AttributeId == "urn:altinn:end-event" && attribute.Value == "MigratedA1A2"
         );
@@ -714,40 +714,276 @@ public class AuthorizationServiceTest
     [Theory]
     [InlineData("Permit", null)]
     [InlineData("Deny", StatusCodes.Status503ServiceUnavailable)]
-    public async Task AuthorizeAnyOfInstanceActions_ResultWithoutDecision_IsUndecided(
+    public async Task AuthorizeCurrentTask_ResultWithoutDecision_IsUndecided(
         string otherDecision,
         int? expectedStatus
     )
     {
+        InstanceInternal instance = CreateDomainInstance();
+        instance.Process = null;
         XacmlJsonResponse response = new()
         {
-            Response = [new XacmlJsonResult(), new XacmlJsonResult { Decision = otherDecision }],
+            Response =
+            [
+                ResultFor(AuthorizationActions.Write, null),
+                ResultFor(AuthorizationActions.Reject, otherDecision),
+            ],
         };
         AuthorizationService service = CreateRequestCapturingService([], response: response);
 
-        ProblemDetails problem = await service.AuthorizeAnyOfInstanceActions(
-            CreateDomainInstance(),
-            ["write", "unlock"]
-        );
+        ProblemDetails problem = await service.AuthorizeCurrentTask(instance);
 
         Assert.Equal(expectedStatus, problem?.Status);
+        Assert.False(instance.CheckedActions[AuthorizationActions.Write]);
     }
 
     [Fact]
-    public async Task AuthorizeAnyOfInstanceActions_EmptyActionsAndNullInstance_ReturnsFalseWithoutPdp()
+    public async Task AuthorizeInstanceRequest_SeveralResultsForOneAction_IsForbidden()
     {
-        List<XacmlJsonRequestRoot> requests = [];
-        Mock<IPDP> pdp = new();
-        AuthorizationService service = CreateRequestCapturingService(requests, pdp);
+        InstanceInternal instance = CreateDomainInstance();
+        XacmlJsonResponse response = new()
+        {
+            Response =
+            [
+                ResultFor(AuthorizationActions.Read, "Permit"),
+                ResultFor(AuthorizationActions.Read, "Permit"),
+            ],
+        };
+        AuthorizationService service = CreateRequestCapturingService([], response: response);
 
-        ProblemDetails problem = await service.AuthorizeAnyOfInstanceActions(
-            (InstanceInternal)null,
-            []
+        ProblemDetails problem = await service.AuthorizeInstanceRequest(
+            instance,
+            AuthorizationActions.Read
         );
 
         Assert.Equal(StatusCodes.Status403Forbidden, problem?.Status);
-        Assert.Empty(requests);
+        Assert.False(instance.CheckedActions[AuthorizationActions.Read]);
+    }
+
+    [Fact]
+    public async Task AuthorizeCurrentTask_AsksEveryTaskActionInOneRequest_RecordsEveryAnswer()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        instance.Process.CurrentTask.AltinnTaskType = "signing";
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            question.Action == AuthorizationActions.Sign
+                ? PdpMockExtensions.Permit
+                : PdpMockExtensions.Deny
+        );
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            _instanceRepository,
+            _httpContext
+        );
+
+        ProblemDetails problem = await sut.AuthorizeCurrentTask(instance);
+
+        Assert.Null(problem);
+        pdp.VerifyRequests(Times.Once());
+        pdp.VerifyAsked(
+            question => question.Action == AuthorizationActions.Reject && question.Task == "Task_1",
+            Times.Once()
+        );
+        Assert.Equal(
+            new Dictionary<string, bool>
+            {
+                [AuthorizationActions.Sign] = true,
+                [AuthorizationActions.Write] = false,
+                [AuthorizationActions.Reject] = false,
+            },
+            instance.CheckedActions
+        );
+    }
+
+    [Fact]
+    public async Task AuthorizeProcessNext_CalledByTheApp_RecordsTheTaskActionsWithoutPdp()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        instance.Process.CurrentTask.AltinnTaskType = "signing";
+        Mock<IPDP> pdp = new();
+        _httpContext.User = CreateAppUser();
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            _instanceRepository,
+            _httpContext
+        );
+
+        ProblemDetails problem = await sut.AuthorizeProcessNext(
+            instance,
+            new ProcessState
+            {
+                CurrentTask = new ProcessElementInfo { FlowType = "CompleteCurrentMoveToNext" },
+            }
+        );
+
+        Assert.Null(problem);
         pdp.VerifyNotAsked();
+        Assert.Equal(
+            new Dictionary<string, bool>
+            {
+                [AuthorizationActions.Sign] = true,
+                [AuthorizationActions.Write] = true,
+            },
+            instance.CheckedActions
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthorizeInstanceAction_ExistingInstance_RecordsTheAnswerAndCachesIt(
+        bool permitted
+    )
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupPermit(permitted);
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            _instanceRepository,
+            _httpContext
+        );
+
+        ProblemDetails first = await sut.AuthorizeInstanceAction(instance, "sensitiveRead");
+        ProblemDetails second = await sut.AuthorizeInstanceAction(instance, "sensitiveRead");
+
+        Assert.Equal(permitted ? null : StatusCodes.Status403Forbidden, first?.Status);
+        Assert.Equal(first?.Status, second?.Status);
+        pdp.VerifyRequests(Times.Once());
+        Assert.Equal(
+            new Dictionary<string, bool> { ["sensitiveRead"] = permitted },
+            instance.CheckedActions
+        );
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstance_WithoutActions_Throws()
+    {
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            new Mock<IPDP>(),
+            _instanceRepository,
+            _httpContext
+        );
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sut.GetAuthorizedInstance(
+                Guid.NewGuid(),
+                [],
+                includeElements: false,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AuthorizeProcessNext_OnTheNextTask_DoesNotRecordTheAnswers()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        instance.Process.CurrentTask.AltinnTaskType = "data";
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupPermit();
+        _httpContext.User = CreateUserClaims(1);
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            _instanceRepository,
+            _httpContext
+        );
+
+        ProblemDetails problem = await sut.AuthorizeProcessNext(
+            instance,
+            new ProcessState
+            {
+                CurrentTask = new ProcessElementInfo
+                {
+                    ElementId = "Task_2",
+                    AltinnTaskType = "signing",
+                    FlowType = "AbandonCurrentReturnToNext",
+                },
+            }
+        );
+
+        Assert.Null(problem);
+        pdp.VerifyAsked(question => question.Task == "Task_2", Times.AtLeastOnce());
+        Assert.Empty(instance.CheckedActions);
+    }
+
+    [Theory]
+    [InlineData("unlock", null)]
+    [InlineData("none", StatusCodes.Status403Forbidden)]
+    public async Task GetAuthorizedInstance_AnyOfActions_AsksOnceAndRecordsEveryAnswer(
+        string permittedAction,
+        int? expectedStatus
+    )
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instance.Id, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdp = new Mock<IPDP>().SetupDecisions(question =>
+            question.Action == permittedAction ? PdpMockExtensions.Permit : PdpMockExtensions.Deny
+        );
+        _httpContext.User = CreateUserWithScope("altinn:some.other.scope");
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext
+        );
+
+        (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
+            instance.Id,
+            [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject],
+            includeElements: false,
+            CancellationToken.None
+        );
+
+        Assert.Equal(expectedStatus, problem?.Status);
+        pdp.VerifyRequests(Times.Once());
+        Assert.Equal(expectedStatus is null ? instance : null, result);
+        Assert.Equal(
+            new Dictionary<string, bool>
+            {
+                [AuthorizationActions.Write] = false,
+                ["unlock"] = permittedAction == "unlock",
+                [AuthorizationActions.Reject] = false,
+            },
+            instance.CheckedActions
+        );
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstance_SyncAdapterBypass_RecordsEveryActionWithoutPdp()
+    {
+        InstanceInternal instance = CreateDomainInstance();
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instance.Id, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdp = new();
+        _httpContext.User = CreateUserWithScope("altinn:storage/instances.syncadapter");
+        AuthorizationService sut = AuthorizationServiceFactory.Create(
+            pdp,
+            instanceRepository,
+            _httpContext
+        );
+
+        (InstanceInternal result, _) = await sut.GetAuthorizedInstance(
+            instance.Id,
+            [AuthorizationActions.Read, AuthorizationActions.Delete],
+            includeElements: false,
+            CancellationToken.None,
+            syncAdapterBypass: true
+        );
+
+        pdp.VerifyNotAsked();
+        Assert.Equal(
+            new Dictionary<string, bool>
+            {
+                [AuthorizationActions.Read] = true,
+                [AuthorizationActions.Delete] = true,
+            },
+            result.CheckedActions
+        );
     }
 
     [Theory]
@@ -1022,7 +1258,7 @@ public class AuthorizationServiceTest
 
         await sut.GetAuthorizedInstance(
             instance.Id,
-            "read",
+            ["read"],
             includeElements: false,
             cancellation.Token
         );
@@ -1055,7 +1291,7 @@ public class AuthorizationServiceTest
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
-            "read",
+            ["read"],
             true,
             CancellationToken.None
         );
@@ -1087,7 +1323,7 @@ public class AuthorizationServiceTest
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
-            "write",
+            ["write"],
             includeElements: false,
             CancellationToken.None
         );
@@ -1121,7 +1357,7 @@ public class AuthorizationServiceTest
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
             instanceGuid,
-            "read",
+            ["read"],
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: syncAdapterBypass
@@ -1131,6 +1367,14 @@ public class AuthorizationServiceTest
         Assert.Equal(StatusCodes.Status404NotFound, problem?.Status);
         Assert.Null(result);
         pdp.VerifyNotAsked();
+    }
+
+    private static ClaimsPrincipal CreateAppUser()
+    {
+        ClaimsIdentity identity = new("AuthenticationTypes.Federation");
+        identity.AddClaim(new Claim("urn:altinn:org", Org, ClaimValueTypes.String, "altinn"));
+        identity.AddClaim(new Claim(UrnAuthLv, "3", ClaimValueTypes.Integer32, "altinn"));
+        return new ClaimsPrincipal(identity);
     }
 
     private static ClaimsPrincipal CreateUserWithScope(string scope)
@@ -1180,6 +1424,27 @@ public class AuthorizationServiceTest
             memoryCache: memoryCache
         );
     }
+
+    private static XacmlJsonResult ResultFor(string action, string decision) =>
+        new()
+        {
+            Decision = decision,
+            Category =
+            [
+                new XacmlJsonCategory
+                {
+                    CategoryId = "urn:oasis:names:tc:xacml:3.0:attribute-category:action",
+                    Attribute =
+                    [
+                        new XacmlJsonAttribute
+                        {
+                            AttributeId = "urn:oasis:names:tc:xacml:1.0:action:action-id",
+                            Value = action,
+                        },
+                    ],
+                },
+            ],
+        };
 
     private static InstanceInternal CreateDomainInstance(Guid? instanceGuid = null)
     {

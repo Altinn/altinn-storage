@@ -203,7 +203,7 @@ public class InstanceMutationsController(
         (InstanceInternal instance, ProblemDetails problem) =
             await authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Write,
+                [AuthorizationActions.Write],
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true

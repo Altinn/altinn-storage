@@ -532,7 +532,7 @@ public class ProcessController : StorageControllerBase
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true

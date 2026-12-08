@@ -147,7 +147,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Write,
+                [AuthorizationActions.Write],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -334,7 +334,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -668,7 +668,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -762,7 +762,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Write,
+                [AuthorizationActions.Write],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -962,7 +962,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Write,
+                [AuthorizationActions.Write],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -1322,7 +1322,7 @@ public class DataController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Write,
+                [AuthorizationActions.Write],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
