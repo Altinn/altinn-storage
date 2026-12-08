@@ -77,14 +77,15 @@ public class InstanceMutationsController(
     /// After the request is validated, the instance is loaded and the caller is authorized to
     /// <c>write</c> to it. Then idempotent replay
     /// is checked before process-state, presentation-text, data-value, substatus, caller-result,
-    /// per-data-type write, complete-confirmation, and delete-instance authorization. A mutation that
-    /// carries only a caller result writes only its idempotency record and raises no version, so its
+    /// <c>performedBy</c>, per-data-type write, complete-confirmation, and delete-instance
+    /// authorization. A mutation that carries only a caller result writes only its idempotency record
+    /// and raises no version, so its
     /// replay is found when it is applied, after authorization. A complete confirmation
     /// additionally requires the <c>complete</c> action and is recorded for the calling
     /// organisation only; an organisation that already has a confirmation keeps the one it has, and
     /// the remaining operations commit either way. Only the instance's own organisation can set the
-    /// substatus or a caller result. An admitted replay is a no-op and uses the snapshot
-    /// returned by replay admission. For non-replays, operation-specific authorization is evaluated
+    /// substatus, a caller result or <c>performedBy</c>. An admitted replay is a no-op and uses the
+    /// snapshot returned by replay admission. For non-replays, operation-specific authorization is evaluated
     /// against the controller's instance snapshot; data-element update and delete references missing
     /// from that snapshot are rejected by later plan validation. Process-state authorization admits a
     /// mutation on an instance without a current task only from the app that owns the instance. A
