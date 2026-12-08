@@ -1021,7 +1021,6 @@ public class AuthorizationServiceTest
         using CancellationTokenSource cancellation = new();
 
         await sut.GetAuthorizedInstance(
-            int.Parse(instance.InstanceOwner.PartyId),
             instance.Id,
             "read",
             includeElements: false,
@@ -1055,7 +1054,6 @@ public class AuthorizationServiceTest
 
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
-            1000,
             instanceGuid,
             "read",
             true,
@@ -1088,7 +1086,6 @@ public class AuthorizationServiceTest
 
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
-            1000,
             instanceGuid,
             "write",
             includeElements: false,
@@ -1123,7 +1120,6 @@ public class AuthorizationServiceTest
 
         // Act
         (InstanceInternal result, ProblemDetails problem) = await sut.GetAuthorizedInstance(
-            1000,
             instanceGuid,
             "read",
             includeElements: false,

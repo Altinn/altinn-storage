@@ -287,7 +287,6 @@ public class MessageBoxInstancesController : StorageControllerBase
     )
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
             AuthorizationActions.Read,
             includeElements: false,
@@ -367,7 +366,6 @@ public class MessageBoxInstancesController : StorageControllerBase
     {
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Delete,
                 includeElements: false,
@@ -472,7 +470,6 @@ public class MessageBoxInstancesController : StorageControllerBase
     {
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
                 AuthorizationActions.Delete,
                 includeElements: false,

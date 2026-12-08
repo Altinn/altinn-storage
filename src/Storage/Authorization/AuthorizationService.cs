@@ -13,6 +13,7 @@ using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
+using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
 using Altinn.Platform.Storage.Repository;
 using Microsoft.AspNetCore.Http;
@@ -273,7 +274,6 @@ public class AuthorizationService(
 
     /// <inheritdoc />
     public async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
         Guid instanceGuid,
         string action,
         bool includeElements,
@@ -281,19 +281,12 @@ public class AuthorizationService(
         bool syncAdapterBypass = false
     )
     {
-        InstanceInternal? instance = await _instanceRepository.GetOne(
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
             instanceGuid,
             includeElements,
             cancellationToken
         );
-
-        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        if (instance is null)
-        {
-            return (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid));
-        }
-
-        ProblemDetails? problem = await AuthorizeInstanceRequest(
+        problem ??= await AuthorizeInstanceRequest(
             instance,
             action,
             syncAdapterBypass,
@@ -301,6 +294,170 @@ public class AuthorizationService(
         );
         return problem is null ? (instance, null) : (null, problem);
     }
+
+    /// <summary>
+    /// Loads the instance for the loaders: a missing instance is the 404 problem.
+    /// </summary>
+    private async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> LoadInstance(
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken
+    )
+    {
+        InstanceInternal? instance = await _instanceRepository.GetOne(
+            instanceGuid,
+            includeElements,
+            cancellationToken
+        );
+        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
+        return instance is null
+            ? (null, AuthorizationProblems.NotFound(instanceGuid))
+            : (instance, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForCurrentTask(
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            includeElements,
+            cancellationToken
+        );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        problem = await AuthorizeCurrentTask(instance, syncAdapterBypass);
+        return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails?> AuthorizeCurrentTask(
+        InstanceInternal instance,
+        bool syncAdapterBypass = false
+    )
+    {
+        if ((syncAdapterBypass && HasSyncAdapterScope()) || IsCalledByApp(instance))
+        {
+            return null;
+        }
+
+        string? taskId = instance.Process?.CurrentTask?.ElementId;
+        List<string> actions = instance.Process?.CurrentTask is null
+            ? [AuthorizationActions.Write]
+            : GetActionsThatAllowProcessNextForTaskType(
+                instance.Process.CurrentTask.AltinnTaskType
+            );
+
+        // The flow type is not known before process next, so "reject" for an abandon flow is allowed too.
+        actions.Add(AuthorizationActions.Reject);
+
+        return await AuthorizeAnyTaskAction(instance, actions, taskId);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails?> AuthorizeProcessNext(
+        InstanceInternal instance,
+        ProcessState nextProcessState
+    )
+    {
+        ArgumentNullException.ThrowIfNull(nextProcessState);
+
+        if (IsCalledByApp(instance))
+        {
+            return null;
+        }
+
+        if (instance.Process?.CurrentTask is null)
+        {
+            return AuthorizationProblems.Forbidden();
+        }
+
+        string taskId = instance.Process.CurrentTask.ElementId;
+        string? altinnTaskType = instance.Process.CurrentTask.AltinnTaskType;
+
+        if (nextProcessState.CurrentTask?.FlowType == "AbandonCurrentMoveToNext")
+        {
+            return await AuthorizeInstanceAction(instance, AuthorizationActions.Reject, taskId);
+        }
+
+        if (
+            nextProcessState.CurrentTask?.FlowType is not null
+            && nextProcessState.CurrentTask.FlowType != "CompleteCurrentMoveToNext"
+        )
+        {
+            altinnTaskType = nextProcessState.CurrentTask.AltinnTaskType;
+            taskId = nextProcessState.CurrentTask.ElementId;
+        }
+
+        return await AuthorizeAnyTaskAction(
+            instance,
+            GetActionsThatAllowProcessNextForTaskType(altinnTaskType),
+            taskId
+        );
+    }
+
+    /// <summary>
+    /// The actions that let a user complete a task of the given Altinn task type with process next.
+    /// </summary>
+    /// <param name="taskType">The Altinn task type, e.g. "data" or "signing".</param>
+    /// <returns>The actions, any one of which is enough.</returns>
+    public static List<string> GetActionsThatAllowProcessNextForTaskType(string? taskType)
+    {
+        return taskType switch
+        {
+            null => [],
+            "data" or "feedback" or "pdf" or "eFormidling" or "fiksArkiv" or "subformPdf" =>
+            [
+                AuthorizationActions.Write,
+            ],
+            "payment" => ["pay", AuthorizationActions.Write],
+            "confirmation" => ["confirm"],
+            "signing" => [AuthorizationActions.Sign, AuthorizationActions.Write],
+            _ => [taskType],
+        };
+    }
+
+    /// <summary>
+    /// Asks for each action on the task in turn until one is permitted. 503 when none is permitted and Altinn
+    /// Authorization gave no decision for one of them, otherwise 403.
+    /// </summary>
+    private async Task<ProblemDetails?> AuthorizeAnyTaskAction(
+        InstanceInternal instance,
+        List<string> actions,
+        string? taskId
+    )
+    {
+        ProblemDetails problem = AuthorizationProblems.Forbidden();
+        foreach (string action in actions)
+        {
+            ProblemDetails? actionProblem = await AuthorizeInstanceAction(instance, action, taskId);
+            if (actionProblem is null)
+            {
+                return null;
+            }
+
+            if (actionProblem.Status == StatusCodes.Status503ServiceUnavailable)
+            {
+                problem = actionProblem;
+            }
+        }
+
+        return problem;
+    }
+
+    /// <inheritdoc />
+    public bool IsCalledByApp(InstanceInternal instance) =>
+        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
 
     /// <inheritdoc />
     public async Task<ProblemDetails?> AuthorizeInstanceRequest(
@@ -994,8 +1151,4 @@ public class AuthorizationService(
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Contains(scope, StringComparer.Ordinal);
     }
-
-    /// <inheritdoc />
-    public bool IsCalledByApp(InstanceInternal instance) =>
-        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
 }

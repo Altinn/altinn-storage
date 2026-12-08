@@ -165,7 +165,7 @@ public class DataLockControllerUnitTests
             StatusCodes.Status404NotFound
         );
         Assert.Equal("instance_not_found", problem.Type);
-        Assert.Equal($"Unable to find any instance with id: {instanceGuid}.", problem.Detail);
+        Assert.Equal($"Unable to find instance {instanceGuid}.", problem.Detail);
         instanceRepoMock.Verify(
             i => i.GetOne(instanceGuid, true, CancellationToken.None),
             Times.Once
@@ -350,7 +350,6 @@ public class DataLockControllerUnitTests
         Mock<IDataRepository> dataRepositoryMock = new();
         Mock<IInstanceRepository> instanceRepositoryMock = new();
         Mock<IPDP> pdpMock = new();
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
         HttpContext httpContext = new DefaultHttpContext
         {
             User = PrincipalUtil.GetPrincipal(200001, 1337),
@@ -384,9 +383,6 @@ public class DataLockControllerUnitTests
         }
 
         pdpMock.SetupPermit(authorized);
-        processAuthorizerMock
-            .Setup(a => a.AuthorizeDataElementLock(It.IsAny<InstanceInternal>()))
-            .ReturnsAuthorization(authorized);
         if (instanceFound)
         {
             instanceRepositoryMock
@@ -439,8 +435,7 @@ public class DataLockControllerUnitTests
         var sut = new DataLockController(
             instanceRepositoryMock.Object,
             dataRepositoryMock.Object,
-            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext),
-            processAuthorizerMock.Object
+            AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext)
         )
         {
             ControllerContext = controllerContext,

@@ -31,6 +31,11 @@ public interface IInstanceRepository
     /// <param name="includeElements">whether to include data elements</param>
     /// <param name="cancellationToken">CancellationToken</param>
     /// <returns>The instance for the given parameters with internal storage-only fields.</returns>
+    /// <remarks>
+    /// This makes no API scope or access check. Controllers load instances through
+    /// <see cref="Authorization.IAuthorization"/> instead, also before changing them with the write methods here.
+    /// The few exceptions are listed under "Loading instances in controllers" in README.md.
+    /// </remarks>
     Task<InstanceInternal> GetOne(
         Guid instanceGuid,
         bool includeElements,

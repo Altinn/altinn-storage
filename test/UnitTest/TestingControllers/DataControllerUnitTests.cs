@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Clients;
@@ -772,10 +773,7 @@ public class DataControllerUnitTests
             StatusCodes.Status404NotFound
         );
         Assert.Equal("instance_not_found", problem.Type);
-        Assert.Equal(
-            $"Unable to find any instance with id: {missingInstanceGuid}.",
-            problem.Detail
-        );
+        Assert.Equal($"Unable to find instance {missingInstanceGuid}.", problem.Detail);
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
     }
 
@@ -956,6 +954,27 @@ public class DataControllerUnitTests
             Times.Never
         );
         VerifyNoContentReadSideEffects(fixture.DataRepository, fixture.BlobRepository);
+    }
+
+    [Fact]
+    public async Task GetBlobVersion_PassesCancellationTokenToPdp()
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        BlobVersionReadFixture fixture = CreateBlobVersionReadFixture(instanceGuid);
+        using CancellationTokenSource cancellation = new();
+
+        await fixture.Sut.GetBlobVersion(
+            12345,
+            instanceGuid,
+            Guid.NewGuid(),
+            BlobVersionId.Encode(Guid.CreateVersion7()),
+            cancellation.Token
+        );
+
+        fixture.Pdp.Verify(
+            pdp => pdp.GetDecisionForRequest(It.IsAny<XacmlJsonRequestRoot>(), cancellation.Token),
+            Times.Once
+        );
     }
 
     [Fact]

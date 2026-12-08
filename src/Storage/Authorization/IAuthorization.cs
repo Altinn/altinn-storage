@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Platform.Storage.Helpers;
+using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -68,8 +69,8 @@ public interface IAuthorization
     /// Null when the user is authorized. Otherwise the problem to answer with: 403 when the user is not
     /// authorized or the instance is missing, 503 when Altinn Authorization gave no decision and a retry
     /// may succeed. With <paramref name="syncAdapterBypass"/>, the sync adapter gets null also for a missing
-    /// instance, so the caller must still check that the instance exists.
-    /// <see cref="GetAuthorizedInstance"/> makes that check.
+    /// instance, so the caller must check that the instance exists itself. <see cref="GetAuthorizedInstance"/>
+    /// and <see cref="GetAuthorizedInstanceForCurrentTask"/> do.
     /// </returns>
     public Task<ProblemDetails?> AuthorizeInstanceRequest(
         InstanceInternal? instance,
@@ -79,11 +80,13 @@ public interface IAuthorization
     );
 
     /// <summary>
-    /// Loads the instance identified by <paramref name="instanceOwnerPartyId"/> and <paramref name="instanceGuid"/>
-    /// and authorizes the current user to perform <paramref name="action"/> on it, as
-    /// <see cref="AuthorizeInstanceRequest"/> does.
+    /// Loads the instance identified by <paramref name="instanceGuid"/> and authorizes the current user to perform
+    /// <paramref name="action"/> on it. In order:
+    /// <list type="number">
+    /// <item>A missing instance is a 404, decided without asking Altinn Authorization.</item>
+    /// <item>The action is authorized as <see cref="AuthorizeInstanceRequest"/> does.</item>
+    /// </list>
     /// </summary>
-    /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
     /// <param name="instanceGuid">The id of the instance.</param>
     /// <param name="action">The action to authorize, e.g. "read", "write" or "delete".</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
@@ -94,17 +97,74 @@ public interface IAuthorization
     /// </param>
     /// <returns>
     /// Exactly one of <c>Instance</c> and <c>Problem</c> is set. <c>Instance</c> is the loaded instance when
-    /// the user is authorized and the instance exists. Otherwise <c>Problem</c> is the response to give: 404
-    /// when the instance does not exist, without asking Altinn Authorization, 403 when the user is not
+    /// the user is authorized and the instance exists. Otherwise <c>Problem</c> is the response to give, from
+    /// the first step above that refuses: 404 when the instance does not exist, 403 when the user is not
     /// authorized, and 503 when Altinn Authorization gave no decision.
     /// </returns>
     public Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
         Guid instanceGuid,
         string action,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Loads and checks the instance as <see cref="GetAuthorizedInstance"/> does, but authorizes the current user
+    /// for the instance's current task, as <see cref="AuthorizeCurrentTask"/> does, instead of a single action.
+    /// </summary>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="includeElements">Whether to load the instance's data elements.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="syncAdapterBypass">
+    /// Whether a caller with the sync adapter scope is authorized without asking the PDP.
+    /// </param>
+    /// <returns>
+    /// Exactly one of <c>Instance</c> and <c>Problem</c> is set, as for <see cref="GetAuthorizedInstance"/>.
+    /// </returns>
+    public Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForCurrentTask(
+        Guid instanceGuid,
+        bool includeElements,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Authorizes the current user to work on the instance's current task: to lock the instance or a data
+    /// element, or to update presentation texts or data values. The user needs one of the actions that allow
+    /// process next for the task type, or "reject", since the flow type is not known before process next.
+    /// An instance without a current task needs "write". The app that owns the instance is authorized without
+    /// asking the PDP: it acts on behalf of a user it has already authorized.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="syncAdapterBypass">
+    /// Whether a caller with the sync adapter scope is authorized without asking the PDP. By default the PDP
+    /// decides for the sync adapter as for any other caller.
+    /// </param>
+    /// <returns>Null when authorized, otherwise 403, or 503 when Altinn Authorization gave no decision.</returns>
+    public Task<ProblemDetails?> AuthorizeCurrentTask(
+        InstanceInternal instance,
+        bool syncAdapterBypass = false
+    );
+
+    /// <summary>
+    /// Authorizes the current user to move the process to <paramref name="nextProcessState"/>, with the actions
+    /// that allow process next for the current task type, or "reject" for an abandon flow. An instance without a
+    /// current task (an ended or not-started process) admits only the app that owns the instance, which is
+    /// authorized without asking the PDP.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="nextProcessState">
+    /// The incoming process state, whose flow type can name another task to authorize for (e.g.
+    /// AbandonCurrentMoveToNext).
+    /// </param>
+    /// <returns>Null when authorized, otherwise 403, or 503 when Altinn Authorization gave no decision.</returns>
+    public Task<ProblemDetails?> AuthorizeProcessNext(
+        InstanceInternal instance,
+        ProcessState nextProcessState
     );
 
     /// <summary>
@@ -150,8 +210,8 @@ public interface IAuthorization
     /// Whether the current user's token has the configured sync adapter scope as one of its scopes. The
     /// scopes are split on whitespace and compared as whole values, with case. The scope bypasses Altinn
     /// Authorization only where a caller asks for it: the <c>syncAdapterBypass</c> argument of
-    /// <see cref="AuthorizeInstanceRequest"/> and <see cref="GetAuthorizedInstance"/>, and code that checks this
-    /// method itself.
+    /// <see cref="AuthorizeInstanceRequest"/>, <see cref="GetAuthorizedInstance"/> and
+    /// <see cref="GetAuthorizedInstanceForCurrentTask"/>, and code that checks this method itself.
     /// </summary>
     /// <returns>true if the current user has the sync adapter scope.</returns>
     public bool HasSyncAdapterScope();

@@ -26,7 +26,6 @@ public class DataLockController : StorageControllerBase
     private readonly IInstanceRepository _instanceRepository;
     private readonly IDataRepository _dataRepository;
     private readonly IAuthorization _authorizationService;
-    private readonly IProcessAuthorizer _processAuthorizer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DataLockController"/> class
@@ -34,18 +33,15 @@ public class DataLockController : StorageControllerBase
     /// <param name="instanceRepository">the instance repository</param>
     /// <param name="dataRepository">the data repository handler</param>
     /// <param name="authorizationService">the authorization service.</param>
-    /// <param name="processAuthorizer">the process authorizer.</param>
     public DataLockController(
         IInstanceRepository instanceRepository,
         IDataRepository dataRepository,
-        IAuthorization authorizationService,
-        IProcessAuthorizer processAuthorizer
+        IAuthorization authorizationService
     )
     {
         _instanceRepository = instanceRepository;
         _dataRepository = dataRepository;
         _authorizationService = authorizationService;
-        _processAuthorizer = processAuthorizer;
     }
 
     /// <summary>
@@ -88,19 +84,15 @@ public class DataLockController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal? instance, ActionResult? instanceError) = await GetInstanceAsync(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance == null)
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                includeElements: true,
+                cancellationToken
+            );
+        if (instance is null)
         {
-            return instanceError!;
-        }
-
-        if (await _processAuthorizer.AuthorizeDataElementLock(instance) is { } lockProblem)
-        {
-            return Problem(lockProblem);
+            return Problem(problem!);
         }
 
         DataElementInternal? dataElement = instance.Data.FirstOrDefault(d => d.Id == dataGuid);
@@ -224,14 +216,7 @@ public class DataLockController : StorageControllerBase
 
         if (instance == null)
         {
-            return (
-                null,
-                Problem(
-                    InstanceProblems.InstanceNotFound(
-                        $"Unable to find any instance with id: {instanceGuid}."
-                    )
-                )
-            );
+            return (null, Problem(AuthorizationProblems.NotFound(instanceGuid)));
         }
 
         return (instance, null);
