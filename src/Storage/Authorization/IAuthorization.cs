@@ -40,7 +40,10 @@ public interface IAuthorization
     );
 
     /// <summary>
-    /// Authorizes a given action on a storage instance. The sync adapter scope bypasses nothing here.
+    /// Authorizes a given action on a storage instance, in <paramref name="task"/> or the instance's current task.
+    /// The sync adapter scope bypasses nothing here. For an existing instance the decision is cached, and on the
+    /// current task the answer is recorded in <see cref="InstanceInternal.CheckedActions"/>. An instance that is not
+    /// created yet is asked about without its process, and the decision is not cached.
     /// </summary>
     /// <returns>
     /// Null when the user is authorized, 403 when the user is not, and 503 when Altinn Authorization
@@ -55,7 +58,8 @@ public interface IAuthorization
     /// <summary>
     /// Authorizes the current user to perform <paramref name="action"/> on <paramref name="instance"/>.
     /// The XACML request includes the instance's process context (current task or end event), and the
-    /// decision is cached. A missing instance is refused without asking the PDP.
+    /// decision is cached. A missing instance is refused without asking the PDP. The answer is recorded in
+    /// <see cref="InstanceInternal.CheckedActions"/>.
     /// </summary>
     /// <param name="instance">The instance to authorize against, or null when no instance exist.</param>
     /// <param name="action">The action to authorize, e.g. "read", "write" or "delete".</param>
@@ -81,29 +85,34 @@ public interface IAuthorization
 
     /// <summary>
     /// Loads the instance identified by <paramref name="instanceGuid"/> and authorizes the current user to perform
-    /// <paramref name="action"/> on it. In order:
+    /// any one of <paramref name="actions"/> on it. In order:
     /// <list type="number">
     /// <item>A missing instance is a 404, decided without asking Altinn Authorization.</item>
-    /// <item>The action is authorized as <see cref="AuthorizeInstanceRequest"/> does.</item>
+    /// <item>Altinn Authorization is asked about all the actions in one request, on the instance's current
+    /// task. One permitted action is enough, even when it gave no decision on another. The answer for each
+    /// action is recorded in <see cref="InstanceInternal.CheckedActions"/>, so the endpoint can check them
+    /// later without asking again.</item>
     /// </list>
     /// </summary>
     /// <param name="instanceGuid">The id of the instance.</param>
-    /// <param name="action">The action to authorize, e.g. "read", "write" or "delete".</param>
+    /// <param name="actions">The actions, any one of which is enough, e.g. ["read"] or ["write", "unlock"].</param>
     /// <param name="includeElements">Whether to load the instance's data elements.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="syncAdapterBypass">
-    /// Whether a caller with the sync adapter scope is authorized without asking the PDP, as for
-    /// <see cref="AuthorizeInstanceRequest"/>.
+    /// Whether a caller with the sync adapter scope is authorized for all <paramref name="actions"/> without
+    /// asking the PDP, as for <see cref="AuthorizeInstanceRequest"/>.
     /// </param>
     /// <returns>
     /// Exactly one of <c>Instance</c> and <c>Problem</c> is set. <c>Instance</c> is the loaded instance when
     /// the user is authorized and the instance exists. Otherwise <c>Problem</c> is the response to give, from
-    /// the first step above that refuses: 404 when the instance does not exist, 403 when the user is not
-    /// authorized, and 503 when Altinn Authorization gave no decision.
+    /// the first step above that refuses: 404 when the instance does not exist, 403 when the user is
+    /// authorized for none of the actions, and 503 when none is permitted and Altinn Authorization gave no
+    /// decision on one of them.
     /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="actions"/> is empty.</exception>
     public Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
         Guid instanceGuid,
-        string action,
+        IReadOnlyList<string> actions,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
@@ -136,8 +145,10 @@ public interface IAuthorization
     /// Authorizes the current user to work on the instance's current task: to lock the instance or a data
     /// element, or to update presentation texts or data values. The user needs one of the actions that allow
     /// process next for the task type, or "reject", since the flow type is not known before process next.
-    /// An instance without a current task needs "write". The app that owns the instance is authorized without
-    /// asking the PDP: it acts on behalf of a user it has already authorized.
+    /// An instance without a current task needs "write". The actions are asked about in one request, and the
+    /// answers are recorded in <see cref="InstanceInternal.CheckedActions"/>. The app that owns the
+    /// instance is authorized for all of them without asking the PDP: it acts on behalf of a user it has
+    /// already authorized.
     /// </summary>
     /// <param name="instance">The instance.</param>
     /// <param name="syncAdapterBypass">
@@ -151,33 +162,26 @@ public interface IAuthorization
     );
 
     /// <summary>
-    /// Authorizes the current user to move the process to <paramref name="nextProcessState"/>, with the actions
-    /// that allow process next for the current task type, or "reject" for an abandon flow. An instance without a
-    /// current task (an ended or not-started process) admits only the app that owns the instance, which is
-    /// authorized without asking the PDP.
+    /// Authorizes the current user to move the process to <paramref name="nextProcessState"/>. Its flow type
+    /// decides what the user needs:
+    /// <list type="bullet">
+    /// <item>none or "CompleteCurrentMoveToNext": one of the actions that allow process next for the current
+    /// task's type, on the current task;</item>
+    /// <item>"AbandonCurrentMoveToNext": "reject" on the current task;</item>
+    /// <item>any other: one of the actions that allow process next for the next task's type, on the next
+    /// task.</item>
+    /// </list>
+    /// The actions are asked about in one request, and the decision is cached. The answers on the current task
+    /// are recorded in <see cref="InstanceInternal.CheckedActions"/>; those on the next task are not. The app that
+    /// owns the instance is authorized without asking the PDP. An instance without a current task (an ended or
+    /// not-started process) admits only that app.
     /// </summary>
     /// <param name="instance">The instance.</param>
-    /// <param name="nextProcessState">
-    /// The incoming process state, whose flow type can name another task to authorize for (e.g.
-    /// AbandonCurrentMoveToNext).
-    /// </param>
+    /// <param name="nextProcessState">The incoming process state.</param>
     /// <returns>Null when authorized, otherwise 403, or 503 when Altinn Authorization gave no decision.</returns>
     public Task<ProblemDetails?> AuthorizeProcessNext(
         InstanceInternal instance,
         ProcessState nextProcessState
-    );
-
-    /// <summary>
-    /// Authorizes that the user has one or more of the actions on a storage instance. The sync adapter
-    /// scope bypasses nothing here.
-    /// </summary>
-    /// <returns>
-    /// Null when the user is authorized for at least one of the actions. Otherwise 503 when Altinn
-    /// Authorization gave no decision, and 403 when it refused.
-    /// </returns>
-    public Task<ProblemDetails?> AuthorizeAnyOfInstanceActions(
-        InstanceInternal instance,
-        List<string> actions
     );
 
     /// <summary>

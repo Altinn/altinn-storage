@@ -286,7 +286,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -325,7 +325,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -563,7 +563,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Delete,
+                [AuthorizationActions.Delete],
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -710,7 +710,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Complete,
+                [AuthorizationActions.Complete],
                 includeElements: true,
                 cancellationToken
             );
@@ -831,7 +831,7 @@ public class InstancesController : StorageControllerBase
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true

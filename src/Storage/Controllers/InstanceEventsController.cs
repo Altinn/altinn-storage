@@ -105,7 +105,7 @@ public class InstanceEventsController : StorageControllerBase
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
                 includeElements: false,
                 CancellationToken.None,
                 syncAdapterBypass: true
@@ -161,7 +161,7 @@ public class InstanceEventsController : StorageControllerBase
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true
@@ -246,7 +246,7 @@ public class InstanceEventsController : StorageControllerBase
 
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true

@@ -105,7 +105,7 @@ public class DomainModelContractTests
             apiProperties,
             domainProperties,
             apiOnly: ["SelfLinks"],
-            domainOnly: ["Versions", "InternalId"]
+            domainOnly: ["Versions", "InternalId", "CheckedActions"]
         );
         AssertMatchingTypes(
             apiProperties,
@@ -116,7 +116,12 @@ public class DomainModelContractTests
                 ["Data"] = typeof(List<DataElementInternal>),
             }
         );
-        AssertJsonIgnoredProperties<InstanceInternal>("Data", "Versions", "InternalId");
+        AssertJsonIgnoredProperties<InstanceInternal>(
+            "Data",
+            "Versions",
+            "InternalId",
+            "CheckedActions"
+        );
         Assert.All(domainProperties.Values, property => Assert.True(property.CanWrite));
         Assert.False(typeof(Instance).IsAssignableFrom(typeof(InstanceInternal)));
         Assert.Null(

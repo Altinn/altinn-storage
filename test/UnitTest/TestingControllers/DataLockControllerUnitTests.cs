@@ -271,7 +271,7 @@ public class DataLockControllerUnitTests
     }
 
     [Fact]
-    public async Task UnLock_returns_Forbidden_if_Instance_not_found()
+    public async Task UnLock_returns_NotFound_if_Instance_not_found()
     {
         // Arrange
         var instanceGuid = Guid.NewGuid();
@@ -298,7 +298,7 @@ public class DataLockControllerUnitTests
         );
 
         // Assert
-        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
+        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status404NotFound);
     }
 
     private static bool VerifyPropertyListInput(
@@ -433,7 +433,6 @@ public class DataLockControllerUnitTests
         ControllerContext controllerContext = new() { HttpContext = httpContext };
 
         var sut = new DataLockController(
-            instanceRepositoryMock.Object,
             dataRepositoryMock.Object,
             AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext)
         )

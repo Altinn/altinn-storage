@@ -23,23 +23,16 @@ namespace Altinn.Platform.Storage.Controllers;
 [ApiController]
 public class DataLockController : StorageControllerBase
 {
-    private readonly IInstanceRepository _instanceRepository;
     private readonly IDataRepository _dataRepository;
     private readonly IAuthorization _authorizationService;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DataLockController"/> class
     /// </summary>
-    /// <param name="instanceRepository">the instance repository</param>
     /// <param name="dataRepository">the data repository handler</param>
     /// <param name="authorizationService">the authorization service.</param>
-    public DataLockController(
-        IInstanceRepository instanceRepository,
-        IDataRepository dataRepository,
-        IAuthorization authorizationService
-    )
+    public DataLockController(IDataRepository dataRepository, IAuthorization authorizationService)
     {
-        _instanceRepository = instanceRepository;
         _dataRepository = dataRepository;
         _authorizationService = authorizationService;
     }
@@ -163,23 +156,16 @@ public class DataLockController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal? instance, _) = await GetInstanceAsync(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-        if (instance == null)
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceGuid,
+                [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject],
+                includeElements: false,
+                cancellationToken
+            );
+        if (instance is null)
         {
-            return Problem(AuthorizationProblems.Forbidden());
-        }
-
-        ProblemDetails? unlockProblem = await _authorizationService.AuthorizeAnyOfInstanceActions(
-            instance,
-            [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject]
-        );
-        if (unlockProblem is not null)
-        {
-            return Problem(unlockProblem);
+            return Problem(problem!);
         }
 
         try
@@ -200,25 +186,5 @@ public class DataLockController : StorageControllerBase
         {
             return Problem(InstanceProblems.Repository(e));
         }
-    }
-
-    private async Task<(InstanceInternal? Instance, ActionResult? ErrorMessage)> GetInstanceAsync(
-        Guid instanceGuid,
-        bool includeDataElements,
-        CancellationToken cancellationToken
-    )
-    {
-        InstanceInternal? instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            includeDataElements,
-            cancellationToken
-        );
-
-        if (instance == null)
-        {
-            return (null, Problem(AuthorizationProblems.NotFound(instanceGuid)));
-        }
-
-        return (instance, null);
     }
 }
