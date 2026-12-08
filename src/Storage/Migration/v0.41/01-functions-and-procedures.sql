@@ -2328,6 +2328,15 @@ BEGIN
         RETURN;
     END IF;
 
+    -- No workflow may claim a hard-deleted instance, since storage.applyinstancemutation_v2 refuses
+    -- every later write to one that is not idle, the release included.
+    IF COALESCE((_currentInstance -> 'Status' ->> 'IsHardDeleted')::BOOLEAN, FALSE)
+        AND COALESCE(NULLIF(_process, 'null'::JSONB) ->> 'Status', 'idle') <> 'idle'
+    THEN
+        RETURN QUERY SELECT NULL::JSONB, NULL::INT, NULL::INT, NULL::TEXT, 'not_found'::TEXT;
+        RETURN;
+    END IF;
+
     _toplevelsimpleprops := COALESCE(_toplevelsimpleprops, '{}'::JSONB) - 'Process';
 
     IF _datavalues IS NOT NULL THEN

@@ -666,6 +666,53 @@ public class InstanceTests : IClassFixture<InstanceFixture>
     [Theory]
     [InlineData(ProcessStatus.Processing, false)]
     [InlineData(ProcessStatus.Idle, true)]
+    public async Task Instance_Update_ProcessOfAHardDeletedInstance_AppliesOnlyWhenItStaysIdle(
+        ProcessStatus nextProcessStatus,
+        bool applied
+    )
+    {
+        InstanceInternal instance = await _instanceFixture.InstanceRepo.Create(
+            TestData.Instance_1_1.Clone().FromApiModel(),
+            CancellationToken.None
+        );
+        await PostgresUtil.RunSql(
+            $$"""
+            update storage.instances
+            set instance = jsonb_set(instance, '{Status,IsHardDeleted}', 'true'::jsonb)
+            where alternateid = '{{instance.Id}}'
+            """
+        );
+        StorageVersions versionsBefore = await ReadStoredVersions(instance.Id);
+        instance.Process.CurrentTask = new ProcessElementInfo { ElementId = "Task_2" };
+        instance.Process.Status = nextProcessStatus;
+
+        Task<InstanceInternal> Update() =>
+            _instanceFixture.InstanceRepo.Update(
+                instance,
+                [nameof(instance.Process)],
+                cancellationToken: CancellationToken.None
+            );
+
+        if (applied)
+        {
+            Assert.Equal("Task_2", (await Update()).Process.CurrentTask.ElementId);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InstanceNotFoundException>(Update);
+            Assert.Equal(versionsBefore, await ReadStoredVersions(instance.Id));
+            InstanceInternal stored = await _instanceFixture.InstanceRepo.GetOne(
+                instance.Id,
+                false,
+                CancellationToken.None
+            );
+            Assert.NotEqual(ProcessStatus.Processing, stored.Process?.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData(ProcessStatus.Processing, false)]
+    [InlineData(ProcessStatus.Idle, true)]
     public async Task Instance_UpdateDataValues_HardDeletedInstance_WritesOnlyWhenItsProcessIsIdle(
         ProcessStatus processStatus,
         bool written

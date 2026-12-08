@@ -90,11 +90,12 @@ public class InstanceMutationsController(
     /// mutation on an instance without a current task only from the app that owns the instance. A
     /// delete-instance mutation returns 403 while the application's
     /// <c>PreventInstanceDeletionForDays</c> period, counted from when the instance was archived, has
-    /// not passed. A delete-instance mutation of an instance that is <c>processing</c>, with nothing
-    /// else in it, is for the instance's own organisation only. It needs both version preconditions
-    /// and an idempotency key, and returns 409 when the process has ended. An instance deleted that
-    /// way takes no more writes (404), and neither does a mutation that sets a hard-deleted instance
-    /// to <c>processing</c>. A missing instance returns 404 before any authorization.
+    /// not passed. A delete-instance mutation of an instance that is <c>processing</c>, with no other
+    /// change to the instance in it, is for the instance's own organisation only. It needs both
+    /// version preconditions and an idempotency key, and returns 409 when the process has ended. An
+    /// instance deleted that way takes no more mutations (404), and a mutation that sets a
+    /// hard-deleted instance to <c>processing</c> gets the same answer. A missing instance returns
+    /// 404 before any authorization.
     /// <c>processState.state</c> cannot be combined with data-element creates, updates, or deletes
     /// (400). A data-element create, update, or delete of a data type with <c>taskIds</c> returns 409
     /// unless the instance's current task is in <c>taskIds</c>; once the process has ended, elements
@@ -1832,9 +1833,9 @@ public class InstanceMutationsController(
     )
     {
         // The service owner may give up an instance that one of its workflows holds, such as when
-        // the workflow that creates it fails. The delete carries nothing else, and its version
-        // fences and retry identity bind it to the snapshot the caller read, so it cannot delete an
-        // instance that the workflow has since written to or released.
+        // the workflow that creates it fails. The delete changes nothing else on the instance, and
+        // its version fences and retry identity bind it to the snapshot the caller read, so it
+        // cannot delete an instance that the workflow has since written to or released.
         return request.DeleteDataElements?.Count is not > 0
             && request.ProcessState?.State is null
             && request.ProcessState?.Events?.Count is not > 0

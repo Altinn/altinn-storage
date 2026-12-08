@@ -203,6 +203,10 @@ public class ProcessController : StorageControllerBase
         {
             return Problem(InstanceProblems.ProcessStatusConflict(e));
         }
+        catch (InstanceNotFoundException e)
+        {
+            return Problem(InstanceProblems.Repository(e));
+        }
 
         if (processState?.CurrentTask?.AltinnTaskType == "signing")
         {

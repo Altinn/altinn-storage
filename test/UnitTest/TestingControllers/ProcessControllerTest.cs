@@ -1077,6 +1077,69 @@ public class ProcessControllerTest : IAsyncLifetime
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PutProcess_WhenTheWriteFindsNoInstanceToClaim_ReturnsNotFound(
+        bool useInstanceAndEventsEndpoint
+    )
+    {
+        Guid instanceGuid = new("20a1353e-91cf-44d6-8ff7-f68993638ffe");
+        InstanceInternal snapshot = CreateVersionedInstanceSnapshot(
+            instanceGuid,
+            new StorageVersions(7, 11)
+        );
+        Mock<IInstanceRepository> repositoryMock = new();
+        repositoryMock
+            .Setup(repository =>
+                repository.GetOne(instanceGuid, true, It.IsAny<CancellationToken>())
+            )
+            .ReturnsAsync(snapshot);
+        repositoryMock
+            .Setup(repository =>
+                repository.Update(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<List<string>>(),
+                    It.IsAny<int?>(),
+                    It.IsAny<int?>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ThrowsAsync(new InstanceNotFoundException("Instance was not found."));
+        Mock<IInstanceMutationRepository> mutationRepositoryMock = new();
+        mutationRepositoryMock
+            .Setup(repository =>
+                repository.Apply(
+                    It.IsAny<Guid>(),
+                    It.IsAny<long>(),
+                    It.IsAny<InstanceMutationCommit>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ThrowsAsync(new InstanceNotFoundException("Instance was not found."));
+        Mock<IProcessAuthorizer> processAuthorizerMock = new();
+        processAuthorizerMock
+            .Setup(authorizer =>
+                authorizer.AuthorizeProcessNext(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<ProcessState>()
+                )
+            )
+            .ReturnsAuthorization(true);
+
+        using HttpResponseMessage response = await SendUpdateRequest(
+            useInstanceAndEventsEndpoint,
+            PrincipalUtil.GetToken(3, 1337, 3),
+            $"1337/{instanceGuid}",
+            repositoryMock.Object,
+            mutationRepositoryMock.Object,
+            processAuthorizer: processAuthorizerMock.Object
+        );
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+    }
+
     /// <summary>
     /// Test case: User is Authorized
     /// Expected: Returns status ok.
