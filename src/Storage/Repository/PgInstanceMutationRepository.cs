@@ -40,7 +40,7 @@ public sealed class PgInstanceMutationRepository(
     };
 
     private const string _readIdempotencyRecordSql =
-        "select * from storage.readinstancemutationidempotency($1)";
+        "select * from storage.read_instance_mutation_idempotency($1)";
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
     private const string _deleteIdempotencyRecordsCreatedBeforeSql =
         "select storage.deleteinstancemutationidempotency($1, $2)";
@@ -51,7 +51,7 @@ public sealed class PgInstanceMutationRepository(
     private const string _applyMutationErrorSqlState = "AM001";
 
     /// <inheritdoc/>
-    public async Task<InstanceMutationApplyResult> TryReplayAdmission(
+    public async Task<InstanceMutationApplyResult> FindCommittedMutation(
         InstanceInternal snapshot,
         int expectedInstanceVersion,
         Guid idempotencyKey,
@@ -66,7 +66,7 @@ public sealed class PgInstanceMutationRepository(
 
         if (record.InstanceGuid != snapshot.Id)
         {
-            throw CreateIdempotencyKeyInstanceMismatchException();
+            throw new IdempotencyKeyInstanceMismatchException();
         }
 
         InstanceInternal instance = snapshot;
@@ -74,7 +74,7 @@ public sealed class PgInstanceMutationRepository(
         {
             // The mutation under the key was committed after the snapshot was read.
             instance = await ReadInstanceForReplay(snapshot.Id, cancellationToken)
-                ?? throw CreateInstanceNotFoundException(snapshot.Id);
+                ?? throw new InstanceNotFoundException($"Instance {snapshot.Id} was not found.");
         }
 
         if (
@@ -710,7 +710,9 @@ public sealed class PgInstanceMutationRepository(
         ApplyMutationError error = ParseApplyMutationError(exception);
         return error.Code switch
         {
-            "instance_not_found" => CreateInstanceNotFoundException(instanceGuid),
+            "instance_not_found" => new InstanceNotFoundException(
+                $"Instance {instanceGuid} was not found."
+            ),
             "instance_version_mismatch" => new InstanceVersionMismatchException(
                 RequireCurrentInstanceVersion(error, exception),
                 RequireCurrentProcessStateVersion(error, exception)
@@ -727,7 +729,7 @@ public sealed class PgInstanceMutationRepository(
             "process_status_conflict" => new ProcessStatusConflictException(
                 RequireCurrentProcessStatus(error, exception)
             ),
-            "idempotency_key_instance_mismatch" => CreateIdempotencyKeyInstanceMismatchException(),
+            "idempotency_key_instance_mismatch" => new IdempotencyKeyInstanceMismatchException(),
             "data_element_not_found" => new DataElementNotFoundException(
                 error.DataElementId is null
                     ? "Data element was not found."
@@ -757,12 +759,6 @@ public sealed class PgInstanceMutationRepository(
             ),
         };
     }
-
-    private static RepositoryException CreateInstanceNotFoundException(Guid instanceGuid) =>
-        new InstanceNotFoundException($"Instance {instanceGuid} was not found.");
-
-    private static RepositoryException CreateIdempotencyKeyInstanceMismatchException() =>
-        new("Idempotency key was already used for another instance.", HttpStatusCode.Conflict);
 
     private static RepositoryException CreateInstanceHardDeletedException(Guid instanceGuid) =>
         new InstanceNotFoundException(

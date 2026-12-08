@@ -2734,7 +2734,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task AggregateMutation_DeleteInstanceRetryOnHardDeletedInstance_ReplayAdmissionAndApplySucceed()
+    public async Task AggregateMutation_DeleteInstanceRetryOnHardDeletedInstance_FindCommittedMutationAndApplySucceed()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -2763,7 +2763,7 @@ public class DataTests(DataElementFixture dataElementFixture)
                 firstMutation
             );
         InstanceMutationApplyResult replayAdmission =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey
@@ -2838,7 +2838,7 @@ public class DataTests(DataElementFixture dataElementFixture)
                 mutation
             );
         InstanceMutationApplyResult replayAdmission =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey
@@ -3187,14 +3187,14 @@ public class DataTests(DataElementFixture dataElementFixture)
                 firstMutation
             );
         InstanceMutationApplyResult earlyReplayResult =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey
             );
         InstanceVersionMismatchException wrongPreviousVersionException =
             await Assert.ThrowsAsync<InstanceVersionMismatchException>(async () =>
-                await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+                await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                     await ReadReplaySnapshot(instanceGuid),
                     previousInstanceVersion + 1,
                     idempotencyKey
@@ -3266,7 +3266,7 @@ public class DataTests(DataElementFixture dataElementFixture)
                 firstMutation
             );
         InstanceMutationApplyResult earlyReplayResult =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey
@@ -3327,21 +3327,22 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
 
         // Act
-        RepositoryException replayException = await Assert.ThrowsAsync<RepositoryException>(
-            async () =>
-                await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+        IdempotencyKeyInstanceMismatchException replayException =
+            await Assert.ThrowsAsync<IdempotencyKeyInstanceMismatchException>(async () =>
+                await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                     await ReadReplaySnapshot(instanceGuid),
                     previousInstanceVersion,
                     idempotencyKey
                 )
-        );
-        RepositoryException applyException = await Assert.ThrowsAsync<RepositoryException>(() =>
-            dataElementFixture.InstanceMutationRepo.Apply(
-                instanceGuid,
-                _instanceInternalId,
-                mutation
-            )
-        );
+            );
+        IdempotencyKeyInstanceMismatchException applyException =
+            await Assert.ThrowsAsync<IdempotencyKeyInstanceMismatchException>(() =>
+                dataElementFixture.InstanceMutationRepo.Apply(
+                    instanceGuid,
+                    _instanceInternalId,
+                    mutation
+                )
+            );
 
         // Assert
         Assert.Equal(HttpStatusCode.Conflict, replayException.StatusCodeSuggestion);
@@ -3387,7 +3388,7 @@ public class DataTests(DataElementFixture dataElementFixture)
         // Act
         InstanceVersionMismatchException admissionException =
             await Assert.ThrowsAsync<InstanceVersionMismatchException>(async () =>
-                await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+                await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                     await ReadReplaySnapshot(instanceGuid),
                     anotherVersion,
                     idempotencyKey
@@ -3438,7 +3439,7 @@ public class DataTests(DataElementFixture dataElementFixture)
                 }
             );
         InstanceMutationApplyResult admittedReplay =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey
@@ -3475,7 +3476,7 @@ public class DataTests(DataElementFixture dataElementFixture)
                 CallerResultOnlyMutation(instanceVersion, idempotencyKey, "retry")
             );
         InstanceMutationApplyResult admittedReplay =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 instanceVersion,
                 idempotencyKey
@@ -3540,7 +3541,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task ReplayAdmission_OnlyAnotherKeyCommitted_ReturnsNull()
+    public async Task FindCommittedMutation_OnlyAnotherKeyCommitted_ReturnsNull()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -3553,7 +3554,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Act
         InstanceMutationApplyResult replay =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 instanceVersion,
                 Guid.NewGuid()
@@ -3564,7 +3565,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task ReplayAdmission_SnapshotAtTheProducedVersion_ReturnsTheSnapshot()
+    public async Task FindCommittedMutation_SnapshotAtTheProducedVersion_ReturnsTheSnapshot()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -3579,7 +3580,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Act
         InstanceMutationApplyResult replay =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 snapshot,
                 version,
                 idempotencyKey
@@ -3592,7 +3593,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task ReplayAdmission_CommitLandedAfterTheSnapshot_ReturnsTheReplayWithTheCommittedInstance()
+    public async Task FindCommittedMutation_CommitLandedAfterTheSnapshot_ReturnsTheReplayWithTheCommittedInstance()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -3607,7 +3608,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Act
         InstanceMutationApplyResult replay =
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 snapshot,
                 version,
                 idempotencyKey
@@ -3623,7 +3624,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ReplayAdmission_CommitAndAnotherMutationLandedAfterTheSnapshot_RefusesWithTheCurrentVersions(
+    public async Task FindCommittedMutation_CommitAndAnotherMutationLandedAfterTheSnapshot_RefusesWithTheCurrentVersions(
         bool commitLandedFirst
     )
     {
@@ -3655,7 +3656,7 @@ public class DataTests(DataElementFixture dataElementFixture)
         // Act
         InstanceVersionMismatchException exception =
             await Assert.ThrowsAsync<InstanceVersionMismatchException>(() =>
-                dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+                dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                     snapshot,
                     version,
                     idempotencyKey
@@ -3668,7 +3669,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
-    public async Task ReplayAdmission_InstanceDeletedAfterTheSnapshot_ReturnsNotFound()
+    public async Task FindCommittedMutation_InstanceDeletedAfterTheSnapshot_ReturnsNotFound()
     {
         // Arrange
         Guid instanceGuid = _instance.Id;
@@ -3685,12 +3686,13 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
 
         // Act
-        RepositoryException exception = await Assert.ThrowsAsync<RepositoryException>(() =>
-            dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
-                snapshot,
-                version,
-                idempotencyKey
-            )
+        InstanceNotFoundException exception = await Assert.ThrowsAsync<InstanceNotFoundException>(
+            () =>
+                dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
+                    snapshot,
+                    version,
+                    idempotencyKey
+                )
         );
 
         // Assert
@@ -3773,7 +3775,7 @@ public class DataTests(DataElementFixture dataElementFixture)
         // Act
         InstanceVersionMismatchException admissionException =
             await Assert.ThrowsAsync<InstanceVersionMismatchException>(async () =>
-                await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+                await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                     await ReadReplaySnapshot(instanceGuid),
                     instanceVersion,
                     idempotencyKey
@@ -4609,7 +4611,7 @@ public class DataTests(DataElementFixture dataElementFixture)
 
         // Act/assert
         await Assert.ThrowsAsync<InstanceVersionMismatchException>(async () =>
-            await dataElementFixture.InstanceMutationRepo.TryReplayAdmission(
+            await dataElementFixture.InstanceMutationRepo.FindCommittedMutation(
                 await ReadReplaySnapshot(instanceGuid),
                 previousInstanceVersion,
                 idempotencyKey

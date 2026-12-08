@@ -804,12 +804,13 @@ public class PgInstanceMutationRepositoryTests
             "AM001"
         );
 
-        RepositoryException exception = Assert.IsType<RepositoryException>(
-            PgInstanceMutationRepository.CreateApplyMutationException(
-                instanceGuid,
-                postgresException
-            )
-        );
+        IdempotencyKeyInstanceMismatchException exception =
+            Assert.IsType<IdempotencyKeyInstanceMismatchException>(
+                PgInstanceMutationRepository.CreateApplyMutationException(
+                    instanceGuid,
+                    postgresException
+                )
+            );
         Assert.Equal(HttpStatusCode.Conflict, exception.StatusCodeSuggestion);
         Assert.Equal("Idempotency key was already used for another instance.", exception.Message);
     }

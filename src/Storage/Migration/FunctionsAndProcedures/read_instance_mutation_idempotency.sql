@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION storage.readinstancemutationidempotency(_idempotencykey UUID)
+CREATE OR REPLACE FUNCTION storage.read_instance_mutation_idempotency(_idempotencykey UUID)
     RETURNS TABLE (
         instanceguid UUID,
         previousinstanceversion INT,

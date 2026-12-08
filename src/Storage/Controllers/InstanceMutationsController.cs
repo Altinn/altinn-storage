@@ -362,22 +362,22 @@ public class InstanceMutationsController(
 
         try
         {
-            InstanceMutationApplyResult replayAdmission =
-                await instanceMutationRepository.TryReplayAdmission(
+            InstanceMutationApplyResult committedMutation =
+                await instanceMutationRepository.FindCommittedMutation(
                     snapshot,
                     preconditions.InstanceVersion.Value,
                     idempotencyKey.Value,
                     cancellationToken
                 );
-            if (replayAdmission is null)
+            if (committedMutation is null)
             {
                 return null;
             }
 
             return BuildMutationResponse(
-                replayAdmission.Instance,
-                replayAdmission.CreatedDataElementIds,
-                replayAdmission.CallerResult,
+                committedMutation.Instance,
+                committedMutation.CreatedDataElementIds,
+                committedMutation.CallerResult,
                 replayed: true
             );
         }
