@@ -65,6 +65,18 @@ internal static class AuthorizationProblems
         };
 
     /// <summary>
+    /// 403: a sign names someone other than the caller as the signee. Nobody signs on anyone's behalf.
+    /// </summary>
+    internal static ProblemDetails SigneeNotCaller(string detail) =>
+        new()
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Type = "signee_not_caller",
+            Title = "Signee is not the caller",
+            Detail = detail,
+        };
+
+    /// <summary>
     /// 403: the app does not let the instance be deleted yet (<c>PreventInstanceDeletionForDays</c>).
     /// </summary>
     internal static ProblemDetails DeletionPrevented() =>

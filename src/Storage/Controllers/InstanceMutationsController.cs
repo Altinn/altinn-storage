@@ -377,7 +377,7 @@ public class InstanceMutationsController(
     /// </summary>
     /// <remarks>
     /// The caller needs <c>write</c> on the instance, as for the aggregate mutation, and for a sign <c>sign</c> on
-    /// its current task, as for the sign endpoint. The instance must be idle and at <c>If-Instance-Version-Match</c>.
+    /// its current task, as for the sign endpoint. A sign's signee must be the caller's own user or system user. The instance must be idle and at <c>If-Instance-Version-Match</c>.
     /// The writes are checked as the aggregate mutation checks them, and a sign document as one more create. Each signed
     /// element is hashed as the prepared writes leave it, and must exist once they are applied; the signer's earlier
     /// sign document, which the sign replaces, cannot be signed. The sign document and every event are attributed to
@@ -487,6 +487,14 @@ public class InstanceMutationsController(
         if (problem is not null)
         {
             return Problem(problem);
+        }
+
+        if (
+            prepareRequest.Sign is not null
+            && ValidateSigneeIsCaller(prepareRequest.Sign.Signee, User) is { } signeeProblem
+        )
+        {
+            return Problem(signeeProblem);
         }
 
         if (
@@ -905,6 +913,24 @@ public class InstanceMutationsController(
                 );
             }
         }
+    }
+
+    // The caller signs for themselves: the signee is the token's user or system user, so a token
+    // that is neither cannot sign, while the organisation the signee signs for is authorized as
+    // the sign endpoint does it, through sign on the instance.
+    private static ProblemDetails ValidateSigneeIsCaller(Signee signee, ClaimsPrincipal user)
+    {
+        string callerUserId = user.GetUserId()?.ToString(CultureInfo.InvariantCulture);
+        Guid? callerSystemUserId = user.GetSystemUserId();
+        string signeeUserId = string.IsNullOrEmpty(signee.UserId) ? null : signee.UserId;
+        if (signeeUserId != callerUserId || signee.SystemUserId != callerSystemUserId)
+        {
+            return AuthorizationProblems.SigneeNotCaller(
+                "sign.signee must name the caller's own user id or system user id."
+            );
+        }
+
+        return null;
     }
 
     private static ProcessState WithProcessStatus(ProcessState process, ProcessStatus status)

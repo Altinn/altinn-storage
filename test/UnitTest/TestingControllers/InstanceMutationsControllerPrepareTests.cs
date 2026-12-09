@@ -115,9 +115,17 @@ public class InstanceMutationsControllerPrepareTests
 
     public enum ForbiddenPrepare
     {
-        ServiceOwnerWithoutSign,
         UserWithoutSign,
         UserWithoutWrite,
+    }
+
+    public enum SigneeNotCaller
+    {
+        AnotherUser,
+        UserNamingASystemUser,
+        SystemUserNamingAUser,
+        AnotherSystemUser,
+        ServiceOwner,
     }
 
     public enum CommitWithMore
@@ -366,7 +374,6 @@ public class InstanceMutationsControllerPrepareTests
     }
 
     [Theory]
-    [InlineData(ForbiddenPrepare.ServiceOwnerWithoutSign)]
     [InlineData(ForbiddenPrepare.UserWithoutSign)]
     [InlineData(ForbiddenPrepare.UserWithoutWrite)]
     public async Task PrepareMutation_CallerWithoutTheRights_ReturnsForbiddenAndStagesNothing(
@@ -384,13 +391,71 @@ public class InstanceMutationsControllerPrepareTests
         ActionResult<InstanceMutationPrepareResponse> result = await Prepare(
             instance,
             UpdateAndSign(formData),
-            forbidden == ForbiddenPrepare.ServiceOwnerWithoutSign ? App() : EndUser(),
+            EndUser(),
             parts: ("form", "final")
         );
 
         // Assert
-        await ProblemAsserts.AssertProblemAsync(result.Result, StatusCodes.Status403Forbidden);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status403Forbidden
+        );
+        Assert.Equal("instance_forbidden", problem.Type);
         Assert.Equal(before, await ReadStagedState(instance));
+    }
+
+    [Theory]
+    [InlineData(SigneeNotCaller.AnotherUser)]
+    [InlineData(SigneeNotCaller.UserNamingASystemUser)]
+    [InlineData(SigneeNotCaller.SystemUserNamingAUser)]
+    [InlineData(SigneeNotCaller.AnotherSystemUser)]
+    [InlineData(SigneeNotCaller.ServiceOwner)]
+    public async Task PrepareMutation_SigneeIsNotTheCaller_ReturnsForbiddenAndStagesNothing(
+        SigneeNotCaller signeeNotCaller
+    )
+    {
+        // Arrange
+        InstanceInternal instance = await CreateInstanceInTask();
+        DataElement formData = await CreateFormData(instance, "stored");
+        StagedState before = await ReadStagedState(instance);
+        Guid systemUserId = Guid.Parse("8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f");
+        (ClaimsPrincipal caller, Signee signee) = signeeNotCaller switch
+        {
+            SigneeNotCaller.AnotherUser => (EndUser(), new Signee { UserId = "1338" }),
+            SigneeNotCaller.UserNamingASystemUser => (
+                EndUser(),
+                new Signee { UserId = _signerUserIdText, SystemUserId = systemUserId }
+            ),
+            SigneeNotCaller.SystemUserNamingAUser => (
+                SystemUser(systemUserId, "910000001"),
+                UserSignee()
+            ),
+            SigneeNotCaller.AnotherSystemUser => (
+                SystemUser(systemUserId, "910000001"),
+                new Signee { SystemUserId = Guid.NewGuid() }
+            ),
+            SigneeNotCaller.ServiceOwner => (App(), UserSignee()),
+            _ => throw new ArgumentOutOfRangeException(nameof(signeeNotCaller)),
+        };
+        InstanceMutationPrepareRequest request = UpdateAndSign(formData);
+        request.Sign = Sign(signee, formData.Id);
+
+        // Act
+        ActionResult<InstanceMutationPrepareResponse> result = await Prepare(
+            instance,
+            request,
+            caller,
+            parts: ("form", "final")
+        );
+
+        // Assert
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result.Result,
+            StatusCodes.Status403Forbidden
+        );
+        Assert.Equal("signee_not_caller", problem.Type);
+        Assert.Equal(before, await ReadStagedState(instance));
+        _pdp.VerifyAsked(AuthorizationActions.Sign, Times.Never());
     }
 
     [Fact]
