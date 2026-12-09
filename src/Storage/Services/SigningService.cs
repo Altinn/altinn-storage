@@ -272,6 +272,7 @@ public class SigningService : ISigningService
         SignRequest signRequest,
         IReadOnlyDictionary<Guid, string> signedBlobStoragePaths,
         DateTime signedTime,
+        string createdBy,
         CancellationToken cancellationToken
     )
     {
@@ -318,19 +319,19 @@ public class SigningService : ISigningService
             );
         }
 
-        Signee signee = signRequest.Signee;
         StagedDataElementBlob stagedDataElement = await StageSignDocument(
             instance,
             application,
             signRequest,
             signDocument,
-            string.IsNullOrEmpty(signee.UserId) ? signee.SystemUserId?.ToString() : signee.UserId,
+            createdBy,
             cancellationToken
         );
 
         return (
             new PreparedSignDocument(
                 stagedDataElement,
+                signDocument,
                 [
                     .. existingSignDocuments.Select(existingSignDocument =>
                         existingSignDocument.DataElement

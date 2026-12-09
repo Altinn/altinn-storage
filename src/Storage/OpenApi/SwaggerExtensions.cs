@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Altinn.Platform.Storage.Helpers;
+using Altinn.Platform.Storage.Interface.Models;
 using AltinnCore.Authentication.JwtCookie;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -75,6 +76,12 @@ public static class SwaggerExtensions
                     _ => true,
                 }
         );
+        // SignRequest and SignDocument both nest a DataElementSignature, and schemas are named after their type.
+        c.CustomSchemaIds(type =>
+            type == typeof(SignDocument.DataElementSignature)
+                ? $"{nameof(SignDocument)}{type.Name}"
+                : DefaultSchemaId(type)
+        );
         c.OperationFilter<ExplicitResponseContentTypes>();
         c.AddDocumentFilterInstance(new MoveBasePathToServerSection(V1PublicSwaggerDocName));
         c.AddDocumentFilterInstance(
@@ -136,6 +143,13 @@ public static class SwaggerExtensions
             "Altinn Storage Complete API"
         );
     }
+
+    // Swashbuckle's own schema ids, which CustomSchemaIds replaces.
+    private static string DefaultSchemaId(Type type) =>
+        type.IsConstructedGenericType
+            ? string.Concat(type.GetGenericArguments().Select(DefaultSchemaId))
+                + type.Name.Split('`')[0]
+            : type.Name.Replace("[]", "Array");
 
     private static bool IncludeInPublicDoc(IEnumerable<object> attributes)
     {

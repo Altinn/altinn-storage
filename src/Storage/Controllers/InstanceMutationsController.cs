@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -68,6 +69,8 @@ public class InstanceMutationsController(
 
     private const int _maxCallerResultLength = 4096;
 
+    private static readonly TimeSpan _preparedMutationLifetime = TimeSpan.FromMinutes(2);
+
     private static readonly FormOptions _defaultFormOptions = new();
 
     /// <summary>
@@ -79,8 +82,9 @@ public class InstanceMutationsController(
     /// <remarks>
     /// After the request is validated, the instance is loaded and the caller is authorized to
     /// <c>write</c> to it. Then idempotent replay
-    /// is checked before process-state, presentation-text, data-value, substatus, caller-result, sign,
-    /// per-data-type write, complete-confirmation, and delete-instance authorization. A mutation that
+    /// is checked before process-state, presentation-text, data-value, substatus, caller-result,
+    /// commit-prepared, per-data-type write, complete-confirmation, and delete-instance authorization.
+    /// A mutation that
     /// carries only a caller result writes only its idempotency record and raises no version, so its
     /// replay is found when it is applied, after authorization. A complete confirmation
     /// additionally requires the <c>complete</c> action and is recorded for the calling
@@ -98,12 +102,12 @@ public class InstanceMutationsController(
     /// (400). A data-element create, update, or delete of a data type with <c>taskIds</c> returns 409
     /// unless the instance's current task is in <c>taskIds</c>; once the process has ended, elements
     /// of a data type with <c>autoDeleteOnProcessEnd</c> may still be deleted.
-    /// A sign can only come from the app that owns the instance (403). It needs
-    /// <c>If-Instance-Version-Match</c> and a <c>signedBy</c> user, and cannot be combined with
-    /// <c>processState.state</c> or <c>deleteInstance</c> (400). Every element it lists must exist once
-    /// the mutation is applied (400), and is hashed as the mutation leaves it. The sign document is
-    /// stored as the sign endpoint stores it, in place of the signee's earlier one, and its data type
-    /// is checked as a create's. <c>createdDataElementIds</c> does not list the sign document.
+    /// <c>commitPrepared</c> commits a mutation that the prepare endpoint prepared, and can only come
+    /// from the app that owns the instance (403) with nothing else but <c>expectedProcessStatus</c>
+    /// (400). Its <c>processStatus</c> sets the status of the instance's current process, which is
+    /// the one process change a commit of data writes can make. The instance must be at the versions
+    /// the mutation was prepared at (412), and the prepared mutation must exist (404) and be unexpired
+    /// (410). <c>createdDataElementIds</c> lists the prepared creates, without the sign document.
     /// A request with no operations and an idempotency key is a lookup that commits nothing and needs
     /// only <c>write</c> on the instance. When a mutation is committed under the key it returns that
     /// mutation's replay, 412 when the instance has moved past the version the mutation produced or
@@ -192,7 +196,10 @@ public class InstanceMutationsController(
             InstanceMutationRequest mutationRequest,
             MultipartReader multipartReader,
             ProblemDetails requestProblem
-        ) = await ReadMutationRequestEnvelope(cancellationToken);
+        ) = await ReadMutationRequestEnvelope<InstanceMutationRequest>(
+            MissingMemberHandling.Ignore,
+            cancellationToken
+        );
         if (requestProblem is not null)
         {
             return Problem(requestProblem);
@@ -294,6 +301,7 @@ public class InstanceMutationsController(
 
         ProblemDetails authorizationProblem = await AuthorizeMutationRequest(
             mutationRequest,
+            sign: null,
             instance,
             existingDataElementsById,
             application
@@ -310,6 +318,20 @@ public class InstanceMutationsController(
             {
                 return Problem(AuthorizationProblems.DeletionPrevented());
             }
+        }
+
+        if (mutationRequest.CommitPrepared is { } commitPrepared)
+        {
+            return await CommitPreparedMutation(
+                mutationRequest,
+                commitPrepared,
+                instance,
+                existingDataElementsById,
+                application,
+                preconditions,
+                idempotencyKey,
+                cancellationToken
+            );
         }
 
         (AppliedMutationWork appliedMutation, ProblemDetails mutationProblem) =
@@ -346,6 +368,571 @@ public class InstanceMutationsController(
             applyResult.CallerResult,
             applyResult.Replayed
         );
+    }
+
+    /// <summary>
+    /// Prepares data writes, a sign, or both by the caller, for the app that owns the instance to commit later with
+    /// <c>commitPrepared</c> in an aggregate mutation. The request has the aggregate mutation's form, with an
+    /// <see cref="InstanceMutationPrepareRequest"/> as its JSON.
+    /// </summary>
+    /// <remarks>
+    /// The caller needs <c>write</c> on the instance, as for the aggregate mutation, and for a sign <c>sign</c> on
+    /// its current task, as for the sign endpoint. The instance must be idle and at <c>If-Instance-Version-Match</c>.
+    /// The writes are checked as the aggregate mutation checks them, and a sign document as one more create. Each signed
+    /// element is hashed as the prepared writes leave it, and must exist once they are applied; the signer's earlier
+    /// sign document, which the sign replaces, cannot be signed. The sign document and every event are attributed to
+    /// the caller, at the prepare's time. Nothing becomes visible: the prepared mutation is kept for two minutes, and
+    /// its staged blobs go through orphan blob cleanup when it is not committed.
+    /// </remarks>
+    /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="cancellationToken">CancellationToken</param>
+    /// <param name="ifInstanceVersionMatch">Required expected aggregate instance version.</param>
+    /// <param name="ifProcessStateVersionMatch">Optional expected process-state version.</param>
+    /// <returns>The prepared mutation's id and expiry, the instance as the commit would leave it, and the sign document.</returns>
+    [Authorize]
+    [HttpPost("prepare")]
+    [DisableFormValueModelBinding]
+    [RequestSizeLimit(_requestSizeLimit)]
+    [Consumes("application/json", "multipart/form-data")]
+    [Produces("application/json")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status400BadRequest,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status404NotFound,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status409Conflict,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status412PreconditionFailed,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status422UnprocessableEntity,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
+    public async Task<ActionResult<InstanceMutationPrepareResponse>> PrepareMutation(
+        [FromRoute] int instanceOwnerPartyId,
+        [FromRoute] Guid instanceGuid,
+        CancellationToken cancellationToken,
+        [FromHeader(Name = StorageHeaders.IfInstanceVersionMatch)]
+            string ifInstanceVersionMatch = null,
+        [FromHeader(Name = StorageHeaders.IfProcessStateVersionMatch)]
+            string ifProcessStateVersionMatch = null
+    )
+    {
+        (VersionPreconditions preconditions, ProblemDetails preconditionProblem) =
+            VersionPreconditionHelper.TryParse(ifInstanceVersionMatch, ifProcessStateVersionMatch);
+        if (preconditionProblem is not null)
+        {
+            return Problem(preconditionProblem);
+        }
+
+        // The writes and hashes are made at the version the caller read.
+        if (preconditions.InstanceVersion is null)
+        {
+            return Problem(
+                InvalidMutationRequest(
+                    $"A prepare requires {StorageHeaders.IfInstanceVersionMatch}."
+                )
+            );
+        }
+
+        string preparedBy = GetPreparedBy(User);
+        if (preparedBy is null || User.GetUserOrOrgNo() is null)
+        {
+            return Problem(AuthorizationProblems.Forbidden());
+        }
+
+        (
+            InstanceMutationPrepareRequest prepareRequest,
+            MultipartReader multipartReader,
+            ProblemDetails requestProblem
+        ) = await ReadMutationRequestEnvelope<InstanceMutationPrepareRequest>(
+            MissingMemberHandling.Error,
+            cancellationToken
+        );
+        if (requestProblem is not null)
+        {
+            return Problem(requestProblem);
+        }
+
+        if (ValidatePrepareRequest(prepareRequest) is { } prepareRequestProblem)
+        {
+            return Problem(prepareRequestProblem);
+        }
+
+        (InstanceInternal instance, ProblemDetails problem) =
+            await authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId,
+                instanceGuid,
+                AuthorizationActions.Write,
+                includeElements: true,
+                cancellationToken
+            );
+        if (problem is not null)
+        {
+            return Problem(problem);
+        }
+
+        if (
+            prepareRequest.Sign is not null
+            && await authorizationService.AuthorizeInstanceRequest(
+                instance,
+                AuthorizationActions.Sign,
+                cancellationToken: cancellationToken
+            )
+                is { } signProblem
+        )
+        {
+            return Problem(signProblem);
+        }
+
+        StorageVersions snapshotVersions = instance.Versions;
+        if (
+            preconditions.InstanceVersion != snapshotVersions.InstanceVersion
+            || (
+                preconditions.ProcessStateVersion is not null
+                && preconditions.ProcessStateVersion != snapshotVersions.ProcessStateVersion
+            )
+        )
+        {
+            return Problem(
+                VersionPreconditionHelper.VersionMismatch(
+                    Response,
+                    preconditions.InstanceVersion != snapshotVersions.InstanceVersion
+                        ? new InstanceVersionMismatchException(
+                            snapshotVersions.InstanceVersion,
+                            snapshotVersions.ProcessStateVersion
+                        )
+                        : new ProcessStateVersionMismatchException(
+                            snapshotVersions.InstanceVersion,
+                            snapshotVersions.ProcessStateVersion
+                        )
+                )
+            );
+        }
+
+        (Application application, ProblemDetails applicationProblem) = await GetApplicationAsync(
+            instance.AppId,
+            instance.Org,
+            cancellationToken
+        );
+        if (application is null)
+        {
+            return Problem(applicationProblem);
+        }
+
+        Dictionary<Guid, DataElementInternal> existingDataElementsById = instance.Data.ToDictionary(
+            e => e.Id,
+            e => e
+        );
+        InstanceMutationRequest writes = new()
+        {
+            ExpectedProcessStatus = ProcessStatus.Idle,
+            CreateDataElements = prepareRequest.CreateDataElements,
+            UpdateDataElements = prepareRequest.UpdateDataElements,
+            DeleteDataElements = prepareRequest.DeleteDataElements,
+            DataValues = prepareRequest.DataValues,
+            PresentationTexts = prepareRequest.PresentationTexts,
+        };
+        ProblemDetails authorizationProblem = await AuthorizeMutationRequest(
+            writes,
+            prepareRequest.Sign,
+            instance,
+            existingDataElementsById,
+            application
+        );
+        if (authorizationProblem is not null)
+        {
+            return Problem(authorizationProblem);
+        }
+
+        DateTime expires = DateTime.UtcNow.Add(_preparedMutationLifetime);
+        (InstanceMutationPrepareResponse response, ProblemDetails mutationProblem) =
+            await StageMutation(
+                writes,
+                prepareRequest.Sign,
+                multipartReader,
+                instance,
+                existingDataElementsById,
+                application,
+                preconditions,
+                snapshotVersions.ProcessStateVersion,
+                idempotencyKey: null,
+                async (staged, _) =>
+                {
+                    Guid preparedMutationId = Guid.NewGuid();
+                    InstanceMutationApplyResult preview = await instanceMutationRepository.Prepare(
+                        instance.Id,
+                        instance.InternalId,
+                        preparedMutationId,
+                        preparedBy,
+                        expires,
+                        staged.Work.Commit,
+                        [
+                            .. staged.Work.FileScanCandidates.Select(
+                                candidate => new PreparedFileScan(
+                                    candidate.DataElement.Id,
+                                    candidate.DataType.Id,
+                                    candidate.BlobTimestamp
+                                )
+                            ),
+                        ],
+                        cancellationToken
+                    );
+
+                    Instance previewInstance = preview.Instance.ToApiModel();
+                    previewInstance.SetPlatformSelfLinks(
+                        $"{generalSettings.Value.Hostname}/storage/api/v1/"
+                    );
+                    return new InstanceMutationPrepareResponse
+                    {
+                        Id = preparedMutationId,
+                        Expires = expires,
+                        Instance = previewInstance,
+                        CreatedDataElementIds = [.. preview.CreatedDataElementIds],
+                        SignDocument = staged.SignDocument?.Content,
+                    };
+                },
+                cancellationToken
+            );
+        if (mutationProblem is not null)
+        {
+            return Problem(mutationProblem);
+        }
+
+        return Created(
+            $"{generalSettings.Value.Hostname}/storage/api/v1/instances/{instanceOwnerPartyId}/{instanceGuid}/mutations/prepared/{response.Id}",
+            response
+        );
+    }
+
+    /// <summary>
+    /// Discards a prepared mutation, so that it can no longer be committed. Only the caller who prepared it and the
+    /// app that owns the instance can discard it, and discarding one that is gone succeeds.
+    /// </summary>
+    /// <param name="instanceOwnerPartyId">The party id of the instance owner.</param>
+    /// <param name="instanceGuid">The id of the instance.</param>
+    /// <param name="preparedMutationId">The id of the prepared mutation.</param>
+    /// <param name="cancellationToken">CancellationToken</param>
+    [Authorize]
+    [HttpDelete("prepared/{preparedMutationId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status403Forbidden,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status404NotFound,
+        "application/problem+json"
+    )]
+    [ProducesResponseType<ProblemDetails>(
+        StatusCodes.Status503ServiceUnavailable,
+        "application/problem+json"
+    )]
+    public async Task<ActionResult> DiscardPreparedMutation(
+        [FromRoute] int instanceOwnerPartyId,
+        [FromRoute] Guid instanceGuid,
+        [FromRoute] Guid preparedMutationId,
+        CancellationToken cancellationToken
+    )
+    {
+        string caller = GetPreparedBy(User);
+        if (caller is null)
+        {
+            return Problem(AuthorizationProblems.Forbidden());
+        }
+
+        (InstanceInternal instance, ProblemDetails problem) =
+            await authorizationService.GetAuthorizedInstance(
+                instanceOwnerPartyId,
+                instanceGuid,
+                AuthorizationActions.Write,
+                includeElements: false,
+                cancellationToken
+            );
+        if (problem is not null)
+        {
+            return Problem(problem);
+        }
+
+        PreparedInstanceMutation prepared = await instanceMutationRepository.ReadPrepared(
+            instance.Id,
+            preparedMutationId,
+            cancellationToken
+        );
+        if (prepared is null)
+        {
+            return NoContent();
+        }
+
+        if (prepared.PreparedBy != caller && !authorizationService.IsCalledByApp(instance))
+        {
+            return Problem(AuthorizationProblems.Forbidden());
+        }
+
+        await instanceMutationRepository.DeletePrepared(
+            instance.Id,
+            preparedMutationId,
+            cancellationToken
+        );
+        return NoContent();
+    }
+
+    private async Task<ActionResult<InstanceMutationResponse>> CommitPreparedMutation(
+        InstanceMutationRequest mutationRequest,
+        InstanceMutationCommitPrepared commitPrepared,
+        InstanceInternal instance,
+        Dictionary<Guid, DataElementInternal> existingDataElementsById,
+        Application application,
+        VersionPreconditions preconditions,
+        Guid? idempotencyKey,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            ProcessStatusHelper.EnsureExpectedStatus(
+                instance,
+                mutationRequest.ExpectedProcessStatus
+            );
+
+            PreparedInstanceMutation prepared = await instanceMutationRepository.ReadPrepared(
+                instance.Id,
+                commitPrepared.Id,
+                cancellationToken
+            );
+            if (prepared is null)
+            {
+                return await TryBuildCommittedReplayResponse(
+                    instance,
+                    preconditions,
+                    idempotencyKey,
+                    cancellationToken
+                ) ?? Problem(InstanceProblems.PreparedMutationNotFound());
+            }
+
+            if (prepared.Expires <= DateTime.UtcNow)
+            {
+                return Problem(InstanceProblems.PreparedMutationExpired());
+            }
+
+            if (commitPrepared.ProcessStatus is not null && instance.Process is null)
+            {
+                return Problem(
+                    InvalidMutationRequest(
+                        "commitPrepared.processStatus needs an instance with a process."
+                    )
+                );
+            }
+
+            PreparedInstanceMutationPlan plan = prepared.Plan;
+            MutationInstanceUpdates mutationUpdates = BuildMutationInstanceUpdates(
+                new InstanceMutationRequest
+                {
+                    DataValues = plan.DataValues,
+                    PresentationTexts = plan.PresentationTexts,
+                    ProcessState = commitPrepared.ProcessStatus is { } processStatus
+                        ? new ProcessStateUpdate
+                        {
+                            State = WithProcessStatus(instance.Process, processStatus),
+                        }
+                        : null,
+                },
+                instance
+            );
+
+            InstanceMutationApplyResult applyResult =
+                await instanceMutationRepository.CommitPrepared(
+                    instance.Id,
+                    instance.InternalId,
+                    prepared,
+                    new InstanceMutationCommit(
+                        [],
+                        [],
+                        [],
+                        mutationUpdates.InstanceUpdates,
+                        mutationUpdates.InstanceUpdateProperties,
+                        prepared.BaseVersions.InstanceVersion,
+                        prepared.BaseVersions.ProcessStateVersion,
+                        mutationUpdates.InstanceEvents,
+                        idempotencyKey,
+                        mutationUpdates.LastChanged,
+                        // The prepared writes are the preparer's, so the commit records them as theirs.
+                        plan.LastChangedBy
+                    ),
+                    cancellationToken
+                );
+
+            if (!applyResult.Replayed)
+            {
+                await RunCommittedPreparedMutationSideEffects(
+                    plan,
+                    existingDataElementsById,
+                    applyResult.Instance,
+                    application
+                );
+            }
+
+            return BuildMutationResponse(
+                applyResult.Instance,
+                applyResult.CreatedDataElementIds,
+                applyResult.CallerResult,
+                applyResult.Replayed
+            );
+        }
+        catch (StorageVersionMismatchException exception)
+        {
+            return Problem(VersionPreconditionHelper.VersionMismatch(Response, exception));
+        }
+        catch (ProcessStatusConflictException exception)
+        {
+            return Problem(InstanceProblems.ProcessStatusConflict(exception));
+        }
+        catch (PreparedInstanceMutationNotFoundException)
+        {
+            return await TryBuildCommittedReplayResponse(
+                instance,
+                preconditions,
+                idempotencyKey,
+                cancellationToken
+            ) ?? Problem(InstanceProblems.PreparedMutationNotFound());
+        }
+        catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
+        {
+            return Problem(InstanceProblems.Repository(exception));
+        }
+    }
+
+    // A commit that a concurrent commit under the same key won finds the prepared mutation gone.
+    private async Task<ActionResult<InstanceMutationResponse>> TryBuildCommittedReplayResponse(
+        InstanceInternal snapshot,
+        VersionPreconditions preconditions,
+        Guid? idempotencyKey,
+        CancellationToken cancellationToken
+    )
+    {
+        if (idempotencyKey is null || preconditions.InstanceVersion is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            InstanceMutationApplyResult committedMutation =
+                await instanceMutationRepository.FindCommittedMutation(
+                    snapshot,
+                    preconditions.InstanceVersion.Value,
+                    idempotencyKey.Value,
+                    cancellationToken
+                );
+            return committedMutation is null
+                ? null
+                : BuildMutationResponse(
+                    committedMutation.Instance,
+                    committedMutation.CreatedDataElementIds,
+                    committedMutation.CallerResult,
+                    replayed: true
+                );
+        }
+        catch (StorageVersionMismatchException exception)
+        {
+            return Problem(VersionPreconditionHelper.VersionMismatch(Response, exception));
+        }
+        catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
+        {
+            return Problem(InstanceProblems.Repository(exception));
+        }
+    }
+
+    private async Task RunCommittedPreparedMutationSideEffects(
+        PreparedInstanceMutationPlan plan,
+        Dictionary<Guid, DataElementInternal> existingDataElementsById,
+        InstanceInternal updatedInstanceInternal,
+        Application application
+    )
+    {
+        foreach (PreparedFileScan fileScan in plan.FileScans)
+        {
+            DataElementInternal dataElement = updatedInstanceInternal.Data.FirstOrDefault(element =>
+                element.Id == fileScan.DataElementId
+            );
+            DataType dataType = application.DataTypes.FirstOrDefault(e =>
+                e.Id == fileScan.DataType
+            );
+            if (dataElement is not null && dataType is not null)
+            {
+                await dataService.StartFileScan(
+                    updatedInstanceInternal,
+                    dataType,
+                    dataElement,
+                    fileScan.BlobTimestamp,
+                    application.StorageAccountNumber,
+                    CancellationToken.None
+                );
+            }
+        }
+
+        // Preserve versioned blobs for workflow retries, as with the aggregate mutation's deletes.
+        foreach (Guid deletedDataElementId in plan.DeletedDataElementIds)
+        {
+            if (
+                existingDataElementsById.TryGetValue(
+                    deletedDataElementId,
+                    out DataElementInternal deleted
+                )
+            )
+            {
+                await dataService.DeleteLegacyDataElementBlob(
+                    updatedInstanceInternal,
+                    deleted,
+                    application.StorageAccountNumber
+                );
+            }
+        }
+    }
+
+    private static ProcessState WithProcessStatus(ProcessState process, ProcessStatus status)
+    {
+        ProcessState processWithStatus = JsonConvert.DeserializeObject<ProcessState>(
+            JsonConvert.SerializeObject(process)
+        );
+        processWithStatus.Status = status;
+        return processWithStatus;
+    }
+
+    /// <summary>
+    /// The caller as a prepared mutation records it: the user id, else the system user id, else the organisation
+    /// number.
+    /// </summary>
+    private static string GetPreparedBy(ClaimsPrincipal user)
+    {
+        if (user.GetUserId() is { } userId)
+        {
+            return $"user:{userId.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        if (user.GetSystemUserId() is { } systemUserId)
+        {
+            return $"systemuser:{systemUserId}";
+        }
+
+        return user.GetOrgNumber() is { } orgNumber ? $"org:{orgNumber}" : null;
     }
 
     private async Task<ActionResult<InstanceMutationResponse>> TryBuildReplayMutationResponse(
@@ -441,6 +1028,7 @@ public class InstanceMutationsController(
 
     private async Task<ProblemDetails> AuthorizeMutationRequest(
         InstanceMutationRequest mutationRequest,
+        SignRequest sign,
         InstanceInternal instance,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
         Application application
@@ -473,9 +1061,12 @@ public class InstanceMutationsController(
             return AuthorizationProblems.Forbidden();
         }
 
-        // Storage takes the app's word for who the signee is, so only the app that owns the
-        // instance may sign.
-        if (mutationRequest.Sign is not null && !authorizationService.IsCalledByApp(instance))
+        // The user who signed prepared the mutation; the app that owns the instance commits it with
+        // its processing claim.
+        if (
+            mutationRequest.CommitPrepared is not null
+            && !authorizationService.IsCalledByApp(instance)
+        )
         {
             return AuthorizationProblems.Forbidden();
         }
@@ -511,6 +1102,7 @@ public class InstanceMutationsController(
         foreach (
             (string dataTypeId, _) in EnumerateRequestedDataTypeWrites(
                 mutationRequest,
+                sign,
                 existingDataElementsById
             )
         )
@@ -541,6 +1133,7 @@ public class InstanceMutationsController(
 
     private static ProblemDetails ValidateTaskBindings(
         InstanceMutationRequest mutationRequest,
+        SignRequest sign,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
         InstanceInternal instance,
         Application application
@@ -549,6 +1142,7 @@ public class InstanceMutationsController(
         foreach (
             (string dataTypeId, bool isDelete) in EnumerateRequestedDataTypeWrites(
                 mutationRequest,
+                sign,
                 existingDataElementsById
             )
         )
@@ -566,6 +1160,7 @@ public class InstanceMutationsController(
 
     private static IEnumerable<(string DataTypeId, bool IsDelete)> EnumerateRequestedDataTypeWrites(
         InstanceMutationRequest mutationRequest,
+        SignRequest sign,
         Dictionary<Guid, DataElementInternal> existingDataElementsById
     )
     {
@@ -578,9 +1173,10 @@ public class InstanceMutationsController(
             yield return (create.DataType, false);
         }
 
-        if (!string.IsNullOrWhiteSpace(mutationRequest.Sign?.SignatureDocumentDataType))
+        // The sign document is one more create.
+        if (!string.IsNullOrWhiteSpace(sign?.SignatureDocumentDataType))
         {
-            yield return (mutationRequest.Sign.SignatureDocumentDataType, false);
+            yield return (sign.SignatureDocumentDataType, false);
         }
 
         // Updates and deletes resolve the data type from the existing element; elements that no
@@ -616,10 +1212,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<(
-        AppliedMutationWork Result,
-        ProblemDetails Problem
-    )> PrepareAndApplyMutation(
+    private Task<(AppliedMutationWork Result, ProblemDetails Problem)> PrepareAndApplyMutation(
         InstanceMutationRequest mutationRequest,
         MultipartReader multipartReader,
         InstanceInternal instance,
@@ -629,11 +1222,58 @@ public class InstanceMutationsController(
         int snapshotProcessStateVersion,
         Guid? idempotencyKey,
         CancellationToken cancellationToken
+    ) =>
+        StageMutation(
+            mutationRequest,
+            sign: null,
+            multipartReader,
+            instance,
+            existingDataElementsById,
+            application,
+            preconditions,
+            snapshotProcessStateVersion,
+            idempotencyKey,
+            async (staged, blobStaging) =>
+            {
+                InstanceMutationApplyResult applyResult = await instanceMutationRepository.Apply(
+                    instance.Id,
+                    instance.InternalId,
+                    staged.Work.Commit,
+                    cancellationToken
+                );
+
+                if (applyResult.Replayed)
+                {
+                    await CleanupStagedBlobs(blobStaging);
+                }
+
+                return new AppliedMutationWork(staged.Work, applyResult);
+            },
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Validates and stages the writes of <paramref name="mutationRequest"/> and, with <paramref name="sign"/>, the
+    /// sign document, and hands the prepared work to <paramref name="finish"/>. Staged blobs are cleaned up when the
+    /// work is refused, or when it fails before <paramref name="finish"/> or with a definite rollback.
+    /// </summary>
+    private async Task<(TResult Result, ProblemDetails Problem)> StageMutation<TResult>(
+        InstanceMutationRequest mutationRequest,
+        SignRequest sign,
+        MultipartReader multipartReader,
+        InstanceInternal instance,
+        Dictionary<Guid, DataElementInternal> existingDataElementsById,
+        Application application,
+        VersionPreconditions preconditions,
+        int snapshotProcessStateVersion,
+        Guid? idempotencyKey,
+        Func<StagedMutation, BlobStagingScope, Task<TResult>> finish,
+        CancellationToken cancellationToken
     )
     {
         ValidatedMutationPlan plan = new();
         BlobStagingScope blobStaging = new();
-        bool applyAttempted = false;
+        bool finishAttempted = false;
 
         try
         {
@@ -644,17 +1284,19 @@ public class InstanceMutationsController(
 
             ProblemDetails taskBindingProblem = ValidateTaskBindings(
                 mutationRequest,
+                sign,
                 existingDataElementsById,
                 instance,
                 application
             );
             if (taskBindingProblem is not null)
             {
-                return (null, taskBindingProblem);
+                return (default, taskBindingProblem);
             }
 
             ProblemDetails validationProblem = await ValidateMutationPlan(
                 mutationRequest,
+                sign,
                 multipartReader,
                 existingDataElementsById,
                 instance,
@@ -664,7 +1306,7 @@ public class InstanceMutationsController(
             );
             if (validationProblem is not null)
             {
-                return (null, validationProblem);
+                return (default, validationProblem);
             }
 
             MutationInstanceUpdates mutationUpdates = BuildMutationInstanceUpdates(
@@ -687,12 +1329,12 @@ public class InstanceMutationsController(
                 if (streamingProblem is not null)
                 {
                     await CleanupStagedBlobs(blobStaging);
-                    return (null, streamingProblem);
+                    return (default, streamingProblem);
                 }
             }
 
             PreparedSignDocument signDocument = null;
-            if (mutationRequest.Sign is { } sign)
+            if (sign is not null)
             {
                 ServiceError signError;
                 (signDocument, signError) = await signingService.PrepareSignDocument(
@@ -701,13 +1343,14 @@ public class InstanceMutationsController(
                     sign,
                     GetSignedBlobStoragePaths(plan, stagedByPartName),
                     mutationUpdates.LastChanged,
+                    mutationUpdates.LastChangedBy,
                     cancellationToken
                 );
                 if (signDocument is null)
                 {
                     await CleanupStagedBlobs(blobStaging);
                     return (
-                        null,
+                        default,
                         signError.ErrorCode == StatusCodes.Status400BadRequest
                             ? InvalidMutationRequest(signError.ErrorMessage)
                             : new ProblemDetails
@@ -739,29 +1382,20 @@ public class InstanceMutationsController(
                 idempotencyKey,
                 mutationRequest.CallerResult,
                 stagedByPartName,
-                signDocument,
-                mutationRequest.Sign?.SignedBy
+                signDocument
             );
 
-            applyAttempted = true;
-            InstanceMutationApplyResult applyResult = await instanceMutationRepository.Apply(
-                instance.Id,
-                instance.InternalId,
-                preparedWork.Commit,
-                cancellationToken
+            finishAttempted = true;
+            TResult result = await finish(
+                new StagedMutation(preparedWork, mutationUpdates, signDocument),
+                blobStaging
             );
-
-            if (applyResult.Replayed)
-            {
-                await CleanupStagedBlobs(blobStaging);
-            }
-
-            return (new AppliedMutationWork(preparedWork, applyResult), null);
+            return (result, null);
         }
         catch (StorageVersionMismatchException exception)
         {
             await CleanupStagedBlobs(blobStaging);
-            return (null, VersionPreconditionHelper.VersionMismatch(Response, exception));
+            return (default, VersionPreconditionHelper.VersionMismatch(Response, exception));
         }
         catch (DataElementBlobVersionMismatchException exception)
         {
@@ -772,21 +1406,21 @@ public class InstanceMutationsController(
                 exception.CurrentProcessStateVersion
             );
 
-            return (null, InstanceProblems.DataElementBlobVersionMismatch(exception));
+            return (default, InstanceProblems.DataElementBlobVersionMismatch(exception));
         }
         catch (ProcessStatusConflictException exception)
         {
             await CleanupStagedBlobs(blobStaging);
-            return (null, InstanceProblems.ProcessStatusConflict(exception));
+            return (default, InstanceProblems.ProcessStatusConflict(exception));
         }
         catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
         {
             await CleanupStagedBlobs(blobStaging);
-            return (null, InstanceProblems.Repository(exception));
+            return (default, InstanceProblems.Repository(exception));
         }
         catch (Exception exception)
         {
-            if (!applyAttempted || DataService.IndicatesDefiniteRollback(exception))
+            if (!finishAttempted || DataService.IndicatesDefiniteRollback(exception))
             {
                 await CleanupStagedBlobs(blobStaging);
             }
@@ -797,6 +1431,7 @@ public class InstanceMutationsController(
 
     private async Task<ProblemDetails> ValidateMutationPlan(
         InstanceMutationRequest mutationRequest,
+        SignRequest sign,
         MultipartReader multipartReader,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
         InstanceInternal instance,
@@ -856,7 +1491,7 @@ public class InstanceMutationsController(
             return validationProblem;
         }
 
-        return ValidateSignPlan(mutationRequest.Sign, existingDataElementsById, application, plan);
+        return ValidateSignPlan(sign, existingDataElementsById, application, plan);
     }
 
     private static ProblemDetails ValidateSignPlan(
@@ -1462,8 +2097,7 @@ public class InstanceMutationsController(
         Guid? idempotencyKey,
         string callerResult,
         IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
-        PreparedSignDocument signDocument,
-        PlatformUser signedBy
+        PreparedSignDocument signDocument
     )
     {
         PreparedMutationWorkBuilder work = new();
@@ -1480,7 +2114,7 @@ public class InstanceMutationsController(
 
         if (signDocument is not null)
         {
-            work.AddSignDocument(signDocument.Staged.DataElement, signedBy);
+            work.AddSignDocument(signDocument.Staged.DataElement);
         }
 
         IEnumerable<DataElementInternal> replacedSignDocuments =
@@ -1529,10 +2163,14 @@ public class InstanceMutationsController(
     }
 
     private async Task<(
-        InstanceMutationRequest Request,
+        TRequest Request,
         MultipartReader Reader,
         ProblemDetails Problem
-    )> ReadMutationRequestEnvelope(CancellationToken cancellationToken)
+    )> ReadMutationRequestEnvelope<TRequest>(
+        MissingMemberHandling missingMemberHandling,
+        CancellationToken cancellationToken
+    )
+        where TRequest : class
     {
         MultipartReader multipartReader = null;
         using MemoryStream mutationJsonStream = new();
@@ -1627,10 +2265,12 @@ public class InstanceMutationsController(
         {
             mutationJsonStream.Position = 0;
             using var jsonReader = new JsonTextReader(new StreamReader(mutationJsonStream));
-            JsonSerializer serializer = new() { CheckAdditionalContent = true };
-            InstanceMutationRequest request = serializer.Deserialize<InstanceMutationRequest>(
-                jsonReader
-            );
+            JsonSerializer serializer = new()
+            {
+                CheckAdditionalContent = true,
+                MissingMemberHandling = missingMemberHandling,
+            };
+            TRequest request = serializer.Deserialize<TRequest>(jsonReader);
             return request is null
                 ? (null, null, InvalidMutationRequest("The mutation request body is required."))
                 : (request, multipartReader, null);
@@ -1813,7 +2453,7 @@ public class InstanceMutationsController(
         || request.ProcessState?.State is not null
         || request.ProcessState?.Events?.Count > 0
         || request.CallerResult is not null
-        || request.Sign is not null;
+        || request.CommitPrepared is not null;
 
     private static ProblemDetails ValidateMutationRequest(
         InstanceMutationRequest request,
@@ -1834,7 +2474,7 @@ public class InstanceMutationsController(
             ?? ValidateProcessStateRequest(request)
             ?? ValidateSubstatus(request)
             ?? ValidateCallerResult(request, idempotencyKey)
-            ?? ValidateSign(request.Sign, preconditions)
+            ?? ValidateCommitPreparedRequest(request)
             ?? ValidateMutationInstanceEvents(request, instanceOwnerPartyId, instanceGuid);
     }
 
@@ -1860,8 +2500,7 @@ public class InstanceMutationsController(
             || request.DataValues?.Count > 0
             || request.PresentationTexts?.Count > 0
             || request.AddCompleteConfirmation
-            || request.Substatus is not null
-            || request.Sign is not null;
+            || request.Substatus is not null;
         bool isStandaloneDelete =
             !hasUnrelatedMutationOperations
             && request.DeleteDataElements?.Count is not > 0
@@ -1960,69 +2599,63 @@ public class InstanceMutationsController(
             );
         }
 
-        if (request.ProcessState?.State is not null && request.Sign is not null)
+        return null;
+    }
+
+    private static ProblemDetails ValidateCommitPreparedRequest(InstanceMutationRequest request)
+    {
+        if (request.CommitPrepared is null)
         {
-            return InvalidMutationRequest("processState.state cannot be combined with sign.");
+            return null;
+        }
+
+        if (request.CommitPrepared.Id == Guid.Empty)
+        {
+            return InvalidMutationRequest("commitPrepared.id is required.");
+        }
+
+        // The prepared writes are made in the task that prepared them, so the processing claim in
+        // commitPrepared is the only process change a commit can make.
+        if (
+            request.CreateDataElements?.Count > 0
+            || request.UpdateDataElements?.Count > 0
+            || request.DeleteDataElements?.Count > 0
+            || request.DeleteInstance is not null
+            || request.DataValues?.Count > 0
+            || request.PresentationTexts?.Count > 0
+            || request.AddCompleteConfirmation
+            || request.Substatus is not null
+            || request.ProcessState is not null
+            || request.CallerResult is not null
+        )
+        {
+            return InvalidMutationRequest(
+                "commitPrepared cannot be combined with other aggregate mutation operations."
+            );
         }
 
         return null;
     }
 
-    private static ProblemDetails ValidateSign(
-        InstanceMutationSignRequest sign,
-        VersionPreconditions preconditions
-    )
+    private static ProblemDetails ValidatePrepareRequest(InstanceMutationPrepareRequest request)
     {
+        SignRequest sign = request.Sign;
         if (sign is null)
         {
-            return null;
-        }
-
-        // The elements are hashed as the instance version that the mutation read holds them, so a
-        // write that commits before the sign must fail it.
-        if (preconditions.InstanceVersion is null)
-        {
-            return InvalidMutationRequest(
-                $"sign requires {StorageHeaders.IfInstanceVersionMatch}."
-            );
+            bool hasDataWrites =
+                request.CreateDataElements?.Count > 0
+                || request.UpdateDataElements?.Count > 0
+                || request.DeleteDataElements?.Count > 0
+                || request.DataValues?.Count > 0
+                || request.PresentationTexts?.Count > 0;
+            return hasDataWrites
+                ? null
+                : InvalidMutationRequest("A prepare needs data writes, a sign, or both.");
         }
 
         if (SigningService.ValidateSignRequest(sign) is { } signRequestError)
         {
             return InvalidMutationRequest(signRequestError.ErrorMessage);
-        }
-
-        // The sign document names the signee's user id as its creator.
-        if (
-            !string.IsNullOrEmpty(sign.Signee.UserId)
-            && !int.TryParse(
-                sign.Signee.UserId,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out _
-            )
-        )
-        {
-            return InvalidMutationRequest("sign.signee.userId must be a user id.");
-        }
-
-        if (sign.SignedBy is null)
-        {
-            return InvalidMutationRequest("sign.signedBy is required.");
-        }
-
-        PlatformUser signedBy = sign.SignedBy;
-        if (
-            !ProcessController.ValidateInstanceEventUserObject(
-                signedBy.UserId,
-                signedBy.OrgId,
-                signedBy.SystemUserId,
-                signedBy.SystemUserOwnerOrgNo,
-                signedBy.EndUserSystemId
-            )
-        )
-        {
-            return InvalidMutationRequest("Invalid user object in sign.signedBy.");
         }
 
         if (string.IsNullOrWhiteSpace(sign.SignatureDocumentDataType))
@@ -2490,6 +3123,12 @@ public class InstanceMutationsController(
         IReadOnlyList<DataElementInternal> PostCommitBlobCleanupDataElements
     );
 
+    private sealed record StagedMutation(
+        PreparedMutationWork Work,
+        MutationInstanceUpdates Updates,
+        PreparedSignDocument SignDocument
+    );
+
     private sealed record AppliedMutationWork(
         PreparedMutationWork PreparedWork,
         InstanceMutationApplyResult ApplyResult
@@ -2522,7 +3161,7 @@ public class InstanceMutationsController(
 
         private readonly List<DataElementInternal> _unlistedCreateDataElements = [];
 
-        private PlatformUser _signedBy;
+        private bool _signed;
 
         public void AddCreatedDataElement(
             DataElementInternal dataElement,
@@ -2557,12 +3196,12 @@ public class InstanceMutationsController(
             _postCommitBlobCleanupDataElements.Add(dataElement);
         }
 
-        // As with the sign endpoint, a sign document gets a Signed event and no Created event. The
-        // endpoint's event names its caller; this one names the user the app signs for.
-        public void AddSignDocument(DataElementInternal signDocument, PlatformUser signedBy)
+        // As with the sign endpoint, a sign document gets a Signed event, which names the caller,
+        // and no Created event.
+        public void AddSignDocument(DataElementInternal signDocument)
         {
             _unlistedCreateDataElements.Add(signDocument);
-            _signedBy = signedBy;
+            _signed = true;
         }
 
         public PreparedMutationWork Build(
@@ -2591,13 +3230,12 @@ public class InstanceMutationsController(
                 );
             }
 
-            if (_signedBy is not null)
+            if (_signed)
             {
                 instanceEvents.Add(
                     instanceEventService.BuildInstanceEvent(
                         InstanceEventType.Signed,
-                        mutationUpdates.InstanceUpdates,
-                        _signedBy
+                        mutationUpdates.InstanceUpdates
                     )
                 );
             }

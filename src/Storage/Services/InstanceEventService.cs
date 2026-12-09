@@ -106,22 +106,6 @@ public class InstanceEventService : IInstanceEventService
     }
 
     /// <inheritdoc/>
-    public InstanceEvent BuildInstanceEvent(
-        InstanceEventType eventType,
-        InstanceInternal instance,
-        PlatformUser user
-    ) =>
-        new()
-        {
-            EventType = eventType.ToString(),
-            InstanceId = $"{instance.InstanceOwner.PartyId}/{instance.Id}",
-            InstanceOwnerPartyId = instance.InstanceOwner.PartyId,
-            User = user,
-            ProcessInfo = instance.Process,
-            Created = DateTime.UtcNow,
-        };
-
-    /// <inheritdoc/>
     public async Task DispatchEvent(InstanceEventType eventType, InstanceInternal instance)
     {
         var instanceEvent = BuildInstanceEvent(eventType, instance);
@@ -139,8 +123,16 @@ public class InstanceEventService : IInstanceEventService
     {
         ArgumentNullException.ThrowIfNull(user);
 
-        InstanceEvent instanceEvent = BuildInstanceEvent(eventType, instance, user);
-        instanceEvent.AdditionalInfo = additionalInfo;
+        InstanceEvent instanceEvent = new()
+        {
+            EventType = eventType.ToString(),
+            InstanceId = $"{instance.InstanceOwner.PartyId}/{instance.Id}",
+            InstanceOwnerPartyId = instance.InstanceOwner.PartyId,
+            User = user,
+            AdditionalInfo = additionalInfo,
+            ProcessInfo = instance.Process,
+            Created = DateTime.UtcNow,
+        };
 
         await _repository.InsertInstanceEvent(instanceEvent, instance);
     }

@@ -31,7 +31,7 @@ public sealed class PgInstanceMutationRepository(
 ) : IInstanceMutationRepository
 {
     internal const string _applyMutationSql =
-        "select * from storage.applyinstancemutation_v2($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)";
+        "select * from storage.applyinstancemutation_v3($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
     private static readonly JsonSerializerOptions _omitNullPropertiesJsonOptions = new(
         PersistedJson.Options
     )
@@ -42,6 +42,12 @@ public sealed class PgInstanceMutationRepository(
     private const string _readIdempotencyRecordSql =
         "select * from storage.read_instance_mutation_idempotency($1)";
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
+    private const string _insertPreparedSql =
+        "select storage.insert_prepared_instance_mutation($1, $2, $3, $4, $5, $6, $7)";
+    private const string _readPreparedSql =
+        "select * from storage.read_prepared_instance_mutation($1, $2)";
+    private const string _deletePreparedSql =
+        "select storage.delete_prepared_instance_mutation($1, $2)";
     private const string _deleteIdempotencyRecordsCreatedBeforeSql =
         "select storage.deleteinstancemutationidempotency($1, $2)";
 
@@ -123,14 +129,194 @@ public sealed class PgInstanceMutationRepository(
     }
 
     /// <inheritdoc/>
-    public async Task<InstanceMutationApplyResult> Apply(
+    public Task<InstanceMutationApplyResult> Apply(
         Guid instanceGuid,
         long instanceInternalId,
         InstanceMutationCommit mutation,
         CancellationToken cancellationToken = default
+    ) =>
+        ApplyPayloads(
+            instanceGuid,
+            instanceInternalId,
+            mutation,
+            BuildCreateElementsPayload(
+                mutation.CreateDataElements,
+                mutation.UnlistedCreateDataElements
+            ),
+            BuildUpdateElementsPayload(mutation.UpdateDataElements),
+            BuildDeleteElementsPayload(mutation.DeleteDataElements),
+            preparedMutationId: null,
+            connection: null,
+            cancellationToken
+        );
+
+    /// <inheritdoc/>
+    public Task<InstanceMutationApplyResult> CommitPrepared(
+        Guid instanceGuid,
+        long instanceInternalId,
+        PreparedInstanceMutation prepared,
+        InstanceMutationCommit mutation,
+        CancellationToken cancellationToken = default
     )
     {
-        await using NpgsqlCommand cmd = dataSource.CreateCommand(_applyMutationSql);
+        PreparedInstanceMutationPlan plan = prepared.Plan;
+        return ApplyPayloads(
+            instanceGuid,
+            instanceInternalId,
+            mutation with
+            {
+                InstanceEvents = [.. plan.Events, .. mutation.InstanceEvents],
+            },
+            plan.CreateElements?.GetRawText(),
+            plan.UpdateElements?.GetRawText(),
+            plan.DeleteElements?.GetRawText(),
+            prepared.Id,
+            connection: null,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public async Task<InstanceMutationApplyResult> Prepare(
+        Guid instanceGuid,
+        long instanceInternalId,
+        Guid preparedMutationId,
+        string preparedBy,
+        DateTime expires,
+        InstanceMutationCommit mutation,
+        IReadOnlyList<PreparedFileScan> fileScans,
+        CancellationToken cancellationToken = default
+    )
+    {
+        string createElements = BuildCreateElementsPayload(
+            mutation.CreateDataElements,
+            mutation.UnlistedCreateDataElements
+        );
+        string updateElements = BuildUpdateElementsPayload(mutation.UpdateDataElements);
+        string deleteElements = BuildDeleteElementsPayload(mutation.DeleteDataElements);
+
+        await using NpgsqlConnection connection = await dataSource.OpenConnectionAsync(
+            cancellationToken
+        );
+
+        // The mutation function checks the plan and gives the instance as the commit would leave it,
+        // in a transaction that is rolled back so that nothing becomes visible.
+        InstanceMutationApplyResult preview;
+        await using (
+            NpgsqlTransaction transaction = await connection.BeginTransactionAsync(
+                cancellationToken
+            )
+        )
+        {
+            preview = await ApplyPayloads(
+                instanceGuid,
+                instanceInternalId,
+                mutation,
+                createElements,
+                updateElements,
+                deleteElements,
+                preparedMutationId: null,
+                connection,
+                cancellationToken
+            );
+            await transaction.RollbackAsync(cancellationToken);
+        }
+
+        InstanceInternal instanceUpdates = mutation.InstanceUpdates;
+        IReadOnlyList<string> instanceUpdateProperties = mutation.InstanceUpdateProperties ?? [];
+        PreparedInstanceMutationPlan plan = new(
+            ToJsonElement(createElements),
+            ToJsonElement(updateElements),
+            ToJsonElement(deleteElements),
+            mutation.InstanceEvents,
+            instanceUpdateProperties.Contains(nameof(InstanceInternal.DataValues))
+                ? instanceUpdates.DataValues
+                : null,
+            instanceUpdateProperties.Contains(nameof(InstanceInternal.PresentationTexts))
+                ? instanceUpdates.PresentationTexts
+                : null,
+            mutation.LastChangedBy,
+            [.. (mutation.DeleteDataElements ?? []).Select(delete => delete.DataElement.Id)],
+            fileScans
+        );
+
+        await using NpgsqlCommand cmd = new(_insertPreparedSql, connection);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, preparedMutationId);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, mutation.ExpectedInstanceVersion);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, mutation.ExpectedProcessStateVersion);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Text, preparedBy);
+        cmd.Parameters.AddWithValue(
+            NpgsqlDbType.Jsonb,
+            JsonSerializer.Serialize(plan, PersistedJson.Options)
+        );
+        cmd.Parameters.AddWithValue(NpgsqlDbType.TimestampTz, NormalizePayloadTimestamp(expires));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+
+        return preview;
+    }
+
+    /// <inheritdoc/>
+    public async Task<PreparedInstanceMutation> ReadPrepared(
+        Guid instanceGuid,
+        Guid preparedMutationId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using NpgsqlCommand cmd = dataSource.CreateCommand(_readPreparedSql);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, preparedMutationId);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
+
+        await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new PreparedInstanceMutation(
+            preparedMutationId,
+            instanceGuid,
+            new StorageVersions(
+                reader.GetInt32(reader.GetOrdinal("baseinstanceversion")),
+                reader.GetInt32(reader.GetOrdinal("baseprocessstateversion"))
+            ),
+            reader.GetString(reader.GetOrdinal("preparedby")),
+            reader.GetFieldValue<DateTime>(reader.GetOrdinal("expires")),
+            JsonSerializer.Deserialize<PreparedInstanceMutationPlan>(
+                reader.GetString(reader.GetOrdinal("plan")),
+                PersistedJson.Options
+            )
+        );
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> DeletePrepared(
+        Guid instanceGuid,
+        Guid preparedMutationId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using NpgsqlCommand cmd = dataSource.CreateCommand(_deletePreparedSql);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, preparedMutationId);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
+        return (bool)await cmd.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private async Task<InstanceMutationApplyResult> ApplyPayloads(
+        Guid instanceGuid,
+        long instanceInternalId,
+        InstanceMutationCommit mutation,
+        string createElements,
+        string updateElements,
+        string deleteElements,
+        Guid? preparedMutationId,
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        await using NpgsqlCommand cmd = connection is null
+            ? dataSource.CreateCommand(_applyMutationSql)
+            : new NpgsqlCommand(_applyMutationSql, connection);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Bigint, instanceInternalId);
         AddNullableParameter(
@@ -154,24 +340,9 @@ public sealed class PgInstanceMutationRepository(
             NpgsqlDbType.Text,
             mutation.LastChangedBy ?? mutation.InstanceUpdates?.LastChangedBy
         );
-        AddNullableParameter(
-            cmd.Parameters,
-            NpgsqlDbType.Jsonb,
-            BuildCreateElementsPayload(
-                mutation.CreateDataElements,
-                mutation.UnlistedCreateDataElements
-            )
-        );
-        AddNullableParameter(
-            cmd.Parameters,
-            NpgsqlDbType.Jsonb,
-            BuildUpdateElementsPayload(mutation.UpdateDataElements)
-        );
-        AddNullableParameter(
-            cmd.Parameters,
-            NpgsqlDbType.Jsonb,
-            BuildDeleteElementsPayload(mutation.DeleteDataElements)
-        );
+        AddNullableParameter(cmd.Parameters, NpgsqlDbType.Jsonb, createElements);
+        AddNullableParameter(cmd.Parameters, NpgsqlDbType.Jsonb, updateElements);
+        AddNullableParameter(cmd.Parameters, NpgsqlDbType.Jsonb, deleteElements);
         AddNullableParameter(
             cmd.Parameters,
             NpgsqlDbType.Jsonb,
@@ -187,6 +358,7 @@ public sealed class PgInstanceMutationRepository(
             NpgsqlDbType.Jsonb,
             BuildOutboxPayload(instanceGuid, mutation)
         );
+        AddNullableParameter(cmd.Parameters, NpgsqlDbType.Uuid, preparedMutationId);
 
         try
         {
@@ -220,6 +392,17 @@ public sealed class PgInstanceMutationRepository(
         {
             throw CreateApplyMutationException(instanceGuid, exception);
         }
+    }
+
+    private static JsonElement? ToJsonElement(string json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
     }
 
     internal static string BuildCreateElementsPayload(
@@ -756,6 +939,8 @@ public sealed class PgInstanceMutationRepository(
                     ? "Data element is locked and cannot be updated or deleted."
                     : $"Data element {error.DataElementId} is locked and cannot be updated or deleted."
             ),
+            "prepared_mutation_not_found" => new PreparedInstanceMutationNotFoundException(),
+            "prepared_mutation_expired" => new PreparedInstanceMutationExpiredException(),
             "blob_version_mismatch" => new DataElementBlobVersionMismatchException(
                 error.DataElementId is null
                     ? "Data element current blob version did not match expected version."

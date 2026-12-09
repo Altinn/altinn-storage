@@ -34,18 +34,6 @@ public interface IInstanceEventService
     );
 
     /// <summary>
-    /// Construct an instance event with an explicitly provided actor.
-    /// </summary>
-    /// <param name="eventType">Event type</param>
-    /// <param name="instance">Instance</param>
-    /// <param name="user">The actor to record on the event</param>
-    public InstanceEvent BuildInstanceEvent(
-        InstanceEventType eventType,
-        InstanceInternal instance,
-        PlatformUser user
-    );
-
-    /// <summary>
     /// Dispatch an instance event to the repository
     /// </summary>
     /// <param name="eventType">The event type</param>

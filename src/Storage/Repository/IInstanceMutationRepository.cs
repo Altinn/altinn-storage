@@ -1,6 +1,7 @@
 #nullable disable
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Models;
@@ -48,6 +49,57 @@ public interface IInstanceMutationRepository
     Task<InstanceMutationApplyResult> Apply(
         Guid instanceGuid,
         long instanceInternalId,
+        InstanceMutationCommit mutation,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Checks the data element writes, instance updates and events of <paramref name="mutation"/> as <see cref="Apply"/>
+    /// would apply them, without applying them, and stores them as a prepared mutation for a later commit at the
+    /// mutation's expected versions. Removes expired prepared mutations. Nothing becomes visible on the instance.
+    /// </summary>
+    /// <returns>The instance as the commit would leave it, and the ids of the mutation's listed creates.</returns>
+    Task<InstanceMutationApplyResult> Prepare(
+        Guid instanceGuid,
+        long instanceInternalId,
+        Guid preparedMutationId,
+        string preparedBy,
+        DateTime expires,
+        InstanceMutationCommit mutation,
+        IReadOnlyList<PreparedFileScan> fileScans,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Reads a prepared mutation of the instance, expired or not.
+    /// </summary>
+    /// <returns>The prepared mutation, or null when the instance has none with the id.</returns>
+    Task<PreparedInstanceMutation> ReadPrepared(
+        Guid instanceGuid,
+        Guid preparedMutationId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Deletes a prepared mutation of the instance.
+    /// </summary>
+    /// <returns>Whether there was one to delete.</returns>
+    Task<bool> DeletePrepared(
+        Guid instanceGuid,
+        Guid preparedMutationId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Applies <paramref name="prepared"/>'s plan together with <paramref name="mutation"/>'s instance updates and
+    /// events in one database transaction, as <see cref="Apply"/> does, and removes the prepared mutation.
+    /// </summary>
+    /// <exception cref="PreparedInstanceMutationNotFoundException">The prepared mutation is gone.</exception>
+    /// <exception cref="PreparedInstanceMutationExpiredException">The prepared mutation has expired.</exception>
+    Task<InstanceMutationApplyResult> CommitPrepared(
+        Guid instanceGuid,
+        long instanceInternalId,
+        PreparedInstanceMutation prepared,
         InstanceMutationCommit mutation,
         CancellationToken cancellationToken = default
     );

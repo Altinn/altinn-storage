@@ -111,6 +111,30 @@ internal static class InstanceProblems
         };
 
     /// <summary>
+    /// 404: the instance has no prepared mutation with the id, or it was already committed or discarded.
+    /// </summary>
+    internal static ProblemDetails PreparedMutationNotFound() =>
+        new()
+        {
+            Status = StatusCodes.Status404NotFound,
+            Type = "prepared_mutation_not_found",
+            Title = "Prepared mutation not found",
+            Detail = "The instance has no such prepared mutation.",
+        };
+
+    /// <summary>
+    /// 410: the prepared mutation expired before it was committed.
+    /// </summary>
+    internal static ProblemDetails PreparedMutationExpired() =>
+        new()
+        {
+            Status = StatusCodes.Status410Gone,
+            Type = "prepared_mutation_expired",
+            Title = "Prepared mutation expired",
+            Detail = "The prepared mutation expired before it was committed.",
+        };
+
+    /// <summary>
     /// 409: the process status of the instance does not allow the change.
     /// </summary>
     internal static ProblemDetails ProcessStatusConflict(
@@ -137,6 +161,8 @@ internal static class InstanceProblems
             InstanceNotFoundException => InstanceNotFound(exception.Message),
             DataElementNotFoundException => DataElementNotFound(exception.Message),
             DataElementLockedException => DataElementLocked(exception.Message),
+            PreparedInstanceMutationNotFoundException => PreparedMutationNotFound(),
+            PreparedInstanceMutationExpiredException => PreparedMutationExpired(),
             _ => new()
             {
                 Status = (int)exception.StatusCodeSuggestion!.Value,

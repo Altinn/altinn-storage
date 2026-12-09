@@ -1,14 +1,17 @@
 using System.Collections.Generic;
+using Altinn.Platform.Storage.Interface.Models;
 
 namespace Altinn.Platform.Storage.Models;
 
 /// <summary>
-/// A sign document staged for an aggregate instance mutation to commit.
+/// A sign document staged for a prepared mutation.
 /// </summary>
-/// <param name="Staged">The staged sign document, created by the signee.</param>
+/// <param name="Staged">The staged sign document.</param>
+/// <param name="Content">The sign document that <paramref name="Staged"/> holds.</param>
 /// <param name="ReplacedSignDocuments">The signee's earlier sign documents of the same data type, which the
 /// mutation deletes.</param>
 public sealed record PreparedSignDocument(
     StagedDataElementBlob Staged,
+    SignDocument Content,
     IReadOnlyList<DataElementInternal> ReplacedSignDocuments
 );

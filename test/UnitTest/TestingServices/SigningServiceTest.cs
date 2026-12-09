@@ -778,28 +778,10 @@ public class SigningServiceTest
         Assert.True(signature.Signed);
     }
 
-    public static TheoryData<Signee, string> MutationSigneeData =>
-        new()
-        {
-            {
-                new Signee { UserId = "1337", PersonNumber = "22117612345" },
-                "1337"
-            },
-            {
-                new Signee
-                {
-                    SystemUserId = Guid.Parse("8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f"),
-                    OrganisationNumber = "524446332",
-                },
-                "8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f"
-            },
-        };
-
     [Theory]
-    [MemberData(nameof(MutationSigneeData))]
-    public async Task PrepareSignDocument_HashesTheGivenBlobsAndStagesTheSignDocumentAsTheSigneeAtTheGivenTime(
-        Signee signee,
-        string expectedCreatedBy
+    [MemberData(nameof(SigneeData))]
+    public async Task PrepareSignDocument_HashesTheGivenBlobsAndStagesTheSignDocumentByTheCallerAtTheGivenTime(
+        Signee signee
     )
     {
         SigningFixture fixture = CreateSigningFixture(signee, existingSignatureCount: 1);
@@ -840,13 +822,14 @@ public class SigningServiceTest
             fixture.SignRequest,
             new Dictionary<Guid, string> { [signedId] = "org/app/instance/as-left" },
             signedTime,
+            "the-caller",
             CancellationToken.None
         );
 
         Assert.Null(error);
         Assert.Same(fixture.StagedDataElement, prepared.Staged.DataElement);
         Assert.Equal(fixture.OldSignatureDataElements, prepared.ReplacedSignDocuments);
-        Assert.Equal(expectedCreatedBy, fixture.CapturedCreateOptions.CreatedBy);
+        Assert.Equal("the-caller", fixture.CapturedCreateOptions.CreatedBy);
         Assert.Equal(signedTime, fixture.CapturedCreateOptions.Created);
         Assert.True(fixture.CapturedCreateOptions.Locked);
         Assert.Equal("application/json", fixture.CapturedCreateOptions.ContentType);
@@ -855,6 +838,7 @@ public class SigningServiceTest
             stagedSignDocument
         );
         Assert.Equal(fixture.CapturedCreateOptions.DataElementId.ToString(), signDocument.Id);
+        Assert.Equal(signDocument.Id, prepared.Content.Id);
         Assert.Equal(signedTime, signDocument.SignedTime);
         Assert.Equal("as-left-hash", Assert.Single(signDocument.DataElementSignatures).Sha256Hash);
         fixture.DataService.Verify(
@@ -897,6 +881,7 @@ public class SigningServiceTest
             fixture.SignRequest,
             new Dictionary<Guid, string> { [replacedId] = "org/app/instance/signature-0.json" },
             DateTime.UtcNow,
+            "1337",
             CancellationToken.None
         );
 

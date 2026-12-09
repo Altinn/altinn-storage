@@ -1,4 +1,4 @@
-﻿#nullable disable
+#nullable disable
 
 using System;
 using System.Collections.Generic;
@@ -7632,6 +7632,7 @@ public class DataTests(DataElementFixture dataElementFixture)
             NpgsqlDbType.Jsonb,
             outbox
         );
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, DBNull.Value);
 
         List<ApplyMutationSqlRow> rows = [];
         await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync();
