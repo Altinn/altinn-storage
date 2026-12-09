@@ -83,6 +83,27 @@ public class InstanceMutationRequest
     /// </summary>
     [JsonProperty(PropertyName = "callerResult")]
     public string CallerResult { get; set; }
+
+    /// <summary>
+    /// Optional sign of data elements, which Storage stores as the sign endpoint does, hashing each listed data
+    /// element as this mutation leaves it. Only the app that owns the instance can send it, it needs
+    /// <c>If-Instance-Version-Match</c>, it cannot be combined with <c>processState.state</c> or
+    /// <c>deleteInstance</c>, and <c>createdDataElementIds</c> does not list the sign document.
+    /// </summary>
+    [JsonProperty(PropertyName = "sign")]
+    public InstanceMutationSignRequest Sign { get; set; }
+}
+
+/// <summary>
+/// Sign operation inside an instance mutation request.
+/// </summary>
+public class InstanceMutationSignRequest : SignRequest
+{
+    /// <summary>
+    /// Required. The user the <c>Signed</c> instance event names, as the app records the users of its other events.
+    /// </summary>
+    [JsonProperty(PropertyName = "signedBy")]
+    public PlatformUser SignedBy { get; set; }
 }
 
 /// <summary>
