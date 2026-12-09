@@ -11,6 +11,7 @@ using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
 using Altinn.Platform.Storage.Repository;
 using Altinn.Platform.Storage.Services;
+using Altinn.Platform.Storage.UnitTest.TestingControllers;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -710,6 +711,250 @@ public class SigningServiceTest
             Times.Never
         );
     }
+
+    [Fact]
+    public async Task CreateSignDocument_SigningSuccessful_StagesTheSignDocumentCreatedByThePerformer()
+    {
+        SigningFixture fixture = CreateSigningFixture();
+        fixture.SignRequest.GeneratedFromTask = "Task_1";
+        Guid signedId = Guid.Parse(fixture.SignRequest.DataElementSignatures[0].DataElementId);
+        fixture
+            .DataService.Setup(service =>
+                service.GenerateSha256Hash("org", fixture.Instance.Id, signedId, 7)
+            )
+            .ReturnsAsync(("stored-hash", null));
+        Stream stagedSignDocument = null;
+        fixture
+            .DataService.Setup(service =>
+                service.StageDataElementBlob(
+                    fixture.Instance,
+                    It.IsAny<Stream>(),
+                    It.IsAny<DataElementCreateOptions>(),
+                    7,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<InstanceInternal, Stream, DataElementCreateOptions, int?, CancellationToken>(
+                (_, stream, options, _, _) =>
+                {
+                    fixture.CapturedCreateOptions = options;
+                    stagedSignDocument = new MemoryStream();
+                    stream.CopyTo(stagedSignDocument);
+                    stagedSignDocument.Position = 0;
+                }
+            )
+            .ReturnsAsync(
+                new StagedDataElementBlob(fixture.StagedDataElement, DateTimeOffset.UtcNow)
+            );
+
+        await fixture.Sut.CreateSignDocument(
+            fixture.Instance,
+            fixture.SignRequest,
+            "991825827",
+            7,
+            11,
+            CancellationToken.None
+        );
+
+        DataElementCreateOptions options = fixture.CapturedCreateOptions;
+        Assert.Equal("991825827", options.CreatedBy);
+        Assert.Equal(_signatureDataType, options.DataType);
+        Assert.Equal("application/json", options.ContentType);
+        Assert.Equal($"{_signatureDataType}.json", options.Filename);
+        Assert.Equal("Task_1", options.GeneratedFromTask);
+        Assert.True(options.Locked);
+        SignDocument signDocument = await JsonSerializer.DeserializeAsync<SignDocument>(
+            stagedSignDocument
+        );
+        Assert.Equal(options.DataElementId.ToString(), signDocument.Id);
+        Assert.Equal(fixture.Instance.Id.ToString(), signDocument.InstanceGuid);
+        Assert.Equal(options.Created, signDocument.SignedTime);
+        Assert.Equal("1337", signDocument.SigneeInfo.UserId);
+        SignDocument.DataElementSignature signature = Assert.Single(
+            signDocument.DataElementSignatures
+        );
+        Assert.Equal(signedId.ToString(), signature.DataElementId);
+        Assert.Equal("stored-hash", signature.Sha256Hash);
+        Assert.True(signature.Signed);
+    }
+
+    public static TheoryData<Signee, string> MutationSigneeData =>
+        new()
+        {
+            {
+                new Signee { UserId = "1337", PersonNumber = "22117612345" },
+                "1337"
+            },
+            {
+                new Signee
+                {
+                    SystemUserId = Guid.Parse("8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f"),
+                    OrganisationNumber = "524446332",
+                },
+                "8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f"
+            },
+        };
+
+    [Theory]
+    [MemberData(nameof(MutationSigneeData))]
+    public async Task PrepareSignDocument_HashesTheGivenBlobsAndStagesTheSignDocumentAsTheSigneeAtTheGivenTime(
+        Signee signee,
+        string expectedCreatedBy
+    )
+    {
+        SigningFixture fixture = CreateSigningFixture(signee, existingSignatureCount: 1);
+        Guid signedId = Guid.Parse(fixture.SignRequest.DataElementSignatures[0].DataElementId);
+        DateTime signedTime = new(2026, 12, 9, 13, 14, 15, DateTimeKind.Utc);
+        fixture
+            .DataService.Setup(service =>
+                service.GenerateBlobSha256Hash("org", signedId, "org/app/instance/as-left", 7)
+            )
+            .ReturnsAsync(("as-left-hash", null));
+        Stream stagedSignDocument = null;
+        fixture
+            .DataService.Setup(service =>
+                service.StageDataElementBlob(
+                    fixture.Instance,
+                    It.IsAny<Stream>(),
+                    It.IsAny<DataElementCreateOptions>(),
+                    7,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<InstanceInternal, Stream, DataElementCreateOptions, int?, CancellationToken>(
+                (_, stream, options, _, _) =>
+                {
+                    fixture.CapturedCreateOptions = options;
+                    stagedSignDocument = new MemoryStream();
+                    stream.CopyTo(stagedSignDocument);
+                    stagedSignDocument.Position = 0;
+                }
+            )
+            .ReturnsAsync(
+                new StagedDataElementBlob(fixture.StagedDataElement, DateTimeOffset.UtcNow)
+            );
+
+        (PreparedSignDocument prepared, ServiceError error) = await fixture.Sut.PrepareSignDocument(
+            fixture.Instance,
+            new Application { StorageAccountNumber = 7 },
+            fixture.SignRequest,
+            new Dictionary<Guid, string> { [signedId] = "org/app/instance/as-left" },
+            signedTime,
+            CancellationToken.None
+        );
+
+        Assert.Null(error);
+        Assert.Same(fixture.StagedDataElement, prepared.Staged.DataElement);
+        Assert.Equal(fixture.OldSignatureDataElements, prepared.ReplacedSignDocuments);
+        Assert.Equal(expectedCreatedBy, fixture.CapturedCreateOptions.CreatedBy);
+        Assert.Equal(signedTime, fixture.CapturedCreateOptions.Created);
+        Assert.True(fixture.CapturedCreateOptions.Locked);
+        Assert.Equal("application/json", fixture.CapturedCreateOptions.ContentType);
+        Assert.Equal($"{_signatureDataType}.json", fixture.CapturedCreateOptions.Filename);
+        SignDocument signDocument = await JsonSerializer.DeserializeAsync<SignDocument>(
+            stagedSignDocument
+        );
+        Assert.Equal(fixture.CapturedCreateOptions.DataElementId.ToString(), signDocument.Id);
+        Assert.Equal(signedTime, signDocument.SignedTime);
+        Assert.Equal("as-left-hash", Assert.Single(signDocument.DataElementSignatures).Sha256Hash);
+        fixture.DataService.Verify(
+            service =>
+                service.GenerateSha256Hash(
+                    It.IsAny<string>(),
+                    It.IsAny<Guid>(),
+                    It.IsAny<Guid>(),
+                    It.IsAny<int?>()
+                ),
+            Times.Never
+        );
+        fixture.ApplicationService.Verify(
+            service =>
+                service.ValidateDataTypeForApp(
+                    It.IsAny<Application>(),
+                    It.IsAny<string>(),
+                    It.IsAny<string>()
+                ),
+            Times.Never
+        );
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Fact]
+    public async Task PrepareSignDocument_SignsTheSignDocumentItReplaces_ReturnsBadRequestWithoutStaging()
+    {
+        SigningFixture fixture = CreateSigningFixture(existingSignatureCount: 1);
+        Guid replacedId = fixture.OldSignatureDataElements[0].Id;
+        fixture.SignRequest.DataElementSignatures[0].DataElementId = replacedId.ToString();
+        fixture
+            .DataService.Setup(service =>
+                service.GenerateBlobSha256Hash("org", replacedId, It.IsAny<string>(), 7)
+            )
+            .ReturnsAsync(("hash", null));
+
+        (PreparedSignDocument prepared, ServiceError error) = await fixture.Sut.PrepareSignDocument(
+            fixture.Instance,
+            new Application { StorageAccountNumber = 7 },
+            fixture.SignRequest,
+            new Dictionary<Guid, string> { [replacedId] = "org/app/instance/signature-0.json" },
+            DateTime.UtcNow,
+            CancellationToken.None
+        );
+
+        Assert.Null(prepared);
+        Assert.Equal(400, error.ErrorCode);
+        Assert.Contains(replacedId.ToString(), error.ErrorMessage);
+        VerifyNothingStaged(fixture);
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("", null, false)]
+    [InlineData("1337", null, true)]
+    [InlineData(null, "8d7e6f1c-2b3a-4c5d-9e8f-7a6b5c4d3e2f", true)]
+    public void ValidateSignRequest_RequiresAUserIdOrSystemUserIdForTheSignee(
+        string userId,
+        string systemUserId,
+        bool valid
+    )
+    {
+        ServiceError error = SigningService.ValidateSignRequest(
+            new SignRequest
+            {
+                Signee = new Signee
+                {
+                    UserId = userId,
+                    SystemUserId = systemUserId is null ? null : Guid.Parse(systemUserId),
+                },
+            }
+        );
+
+        if (valid)
+        {
+            Assert.Null(error);
+        }
+        else
+        {
+            Assert.Equal(400, error.ErrorCode);
+            Assert.Equal(
+                "The 'UserId' or 'SystemUserId' parameter must be defined for signee.",
+                error.ErrorMessage
+            );
+        }
+    }
+
+    private static void VerifyNothingStaged(SigningFixture fixture) =>
+        fixture.DataService.Verify(
+            service =>
+                service.StageDataElementBlob(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<Stream>(),
+                    It.IsAny<DataElementCreateOptions>(),
+                    It.IsAny<int?>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never
+        );
 
     private static void VerifyStagedBlobDeleted(SigningFixture fixture, Times times) =>
         fixture.DataService.Verify(

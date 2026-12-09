@@ -4980,6 +4980,51 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
+    public async Task ApplyInstanceMutationSql_CreateWithoutListed_ListsItAsCreated()
+    {
+        // Arrange
+        Guid instanceGuid = _instance.Id;
+        int previousInstanceVersion = await ReadInstanceVersion(instanceGuid);
+        DataElementInternal fromOlderVersion = await PrepareAggregateCreateDataElement(
+            instanceGuid
+        );
+        DataElementInternal unlisted = await PrepareAggregateCreateDataElement(instanceGuid);
+        JsonArray createElements = JsonNode
+            .Parse(
+                PgInstanceMutationRepository.BuildCreateElementsPayload(
+                    [fromOlderVersion],
+                    [unlisted]
+                )
+            )
+            .AsArray();
+
+        // A Storage version from before unlisted creates sends no listed flag.
+        createElements[0].AsObject().Remove("listed");
+
+        // Act
+        List<ApplyMutationSqlRow> rows = await ApplyInstanceMutationSql(
+            instanceGuid,
+            _instanceInternalId,
+            previousInstanceVersion,
+            null,
+            null,
+            createElements.ToJsonString(),
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+
+        // Assert
+        Assert.All(rows, row =>
+            Assert.Equal([fromOlderVersion.Id.ToString()], row.CreatedDataElementIds)
+        );
+        Assert.True(await dataElementFixture.DataRepo.Exists(fromOlderVersion.Id));
+        Assert.True(await dataElementFixture.DataRepo.Exists(unlisted.Id));
+    }
+
+    [Fact]
     public async Task ApplyInstanceMutationSql_CreateWithoutLastChanged_StampsMutationTimestampAndStripsNullActor()
     {
         // Arrange

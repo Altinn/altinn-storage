@@ -100,9 +100,25 @@ public class DataService : IDataService
             );
         }
 
+        return await GenerateBlobSha256Hash(
+            org,
+            dataElementId,
+            dataElement.BlobStoragePath,
+            storageAccountNumber
+        );
+    }
+
+    /// <inheritdoc/>
+    public async Task<(string FileHash, ServiceError ServiceError)> GenerateBlobSha256Hash(
+        string org,
+        Guid dataElementId,
+        string blobStoragePath,
+        int? storageAccountNumber
+    )
+    {
         Stream filestream = await _blobRepository.ReadBlob(
             org,
-            dataElement.BlobStoragePath,
+            blobStoragePath,
             storageAccountNumber
         );
         if (filestream == null || !filestream.CanRead)

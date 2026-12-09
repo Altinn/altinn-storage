@@ -92,9 +92,11 @@ BEGIN
         ELSE _currentprocessstateversion
     END;
 
+    -- An unlisted create, such as a sign document, is left out of the ids that callers match to their creates.
     SELECT COALESCE(array_agg(createelement.value ->> 'elementId' ORDER BY createelement.ordinality), ARRAY[]::TEXT[])
     INTO _committedcreateddataelementids
-    FROM jsonb_array_elements(_createelements) WITH ORDINALITY createelement(value, ordinality);
+    FROM jsonb_array_elements(_createelements) WITH ORDINALITY createelement(value, ordinality)
+    WHERE COALESCE((createelement.value ->> 'listed')::BOOLEAN, TRUE);
 
 
     IF _idempotencykey IS NOT NULL AND _expectedinstanceversion IS NOT NULL

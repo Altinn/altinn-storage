@@ -181,6 +181,11 @@ public class SignControllerTests : IAsyncLifetime
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal(
+            "The 'UserId' or 'SystemUserId' parameter must be defined for signee.",
+            problem.Detail
+        );
     }
 
     [Fact]

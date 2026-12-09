@@ -31,7 +31,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
-using HttpMediaTypeHeaderValue = System.Net.Http.Headers.MediaTypeHeaderValue;
+using static Altinn.Platform.Storage.UnitTest.TestingControllers.InstanceMutationRequests;
 
 namespace Altinn.Platform.Storage.UnitTest.TestingControllers;
 
@@ -6022,7 +6022,8 @@ public class InstanceMutationsControllerUnitTests
             instanceEventServiceMock.Object,
             Options.Create(new GeneralSettings { Hostname = "https://altinn.no/" }),
             AuthorizationServiceFactory.Create(pdpMock, instanceRepositoryMock, httpContext),
-            processAuthorizerMock.Object
+            processAuthorizerMock.Object,
+            Mock.Of<ISigningService>()
         )
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
@@ -6305,99 +6306,6 @@ public class InstanceMutationsControllerUnitTests
             StorageAccountNumber = 7,
             DataTypes = [new DataType { Id = _dataType }],
         };
-
-    private static IFormFile CreateFormFile(
-        string name,
-        string fileName = "attachment.txt",
-        string content = "file-content",
-        string contentType = "text/plain"
-    )
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(content);
-        FormFile file = new(new MemoryStream(bytes), 0, bytes.Length, name, fileName)
-        {
-            Headers = new HeaderDictionary(),
-            ContentType = contentType,
-        };
-
-        return file;
-    }
-
-    private static void SetMultipartMutationRequest(
-        DefaultHttpContext httpContext,
-        string mutationJson,
-        IReadOnlyList<IFormFile> fileParts
-    )
-    {
-        SetMultipartMutationRequest(httpContext, mutationJson, fileParts, mutationFirst: true);
-    }
-
-    private static void SetMultipartMutationRequest(
-        DefaultHttpContext httpContext,
-        string mutationJson,
-        IReadOnlyList<IFormFile> fileParts,
-        bool mutationFirst,
-        IReadOnlyList<IFormFile> extraParts = null
-    )
-    {
-        using MultipartFormDataContent content = new();
-
-        if (mutationFirst)
-        {
-            AddMutationPart(content, mutationJson);
-        }
-
-        AddFileParts(content, fileParts);
-
-        if (!mutationFirst)
-        {
-            AddMutationPart(content, mutationJson);
-        }
-
-        AddFileParts(content, extraParts ?? []);
-
-        SetRequestBody(httpContext, content);
-    }
-
-    private static void SetJsonMutationRequest(DefaultHttpContext httpContext, string mutationJson)
-    {
-        httpContext.Request.ContentType = "application/json";
-        httpContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(mutationJson));
-    }
-
-    private static void SetRequestBody(DefaultHttpContext httpContext, HttpContent content)
-    {
-        MemoryStream bodyStream = new();
-        content.CopyTo(bodyStream, context: null, CancellationToken.None);
-        bodyStream.Position = 0;
-        httpContext.Request.Body = bodyStream;
-        httpContext.Request.ContentType = content.Headers.ContentType!.ToString();
-    }
-
-    private static void AddMutationPart(MultipartFormDataContent content, string mutationJson)
-    {
-        content.Add(new StringContent(mutationJson, Encoding.UTF8, "application/json"), "mutation");
-    }
-
-    private static void AddFileParts(
-        MultipartFormDataContent content,
-        IReadOnlyList<IFormFile> fileParts
-    )
-    {
-        foreach (IFormFile filePart in fileParts)
-        {
-            byte[] bytes;
-            using (MemoryStream memoryStream = new())
-            {
-                filePart.OpenReadStream().CopyTo(memoryStream);
-                bytes = memoryStream.ToArray();
-            }
-
-            ByteArrayContent fileContent = new(bytes);
-            fileContent.Headers.ContentType = new HttpMediaTypeHeaderValue(filePart.ContentType);
-            content.Add(fileContent, filePart.Name, filePart.FileName);
-        }
-    }
 
     private sealed record AggregateMutationFixture(
         InstanceMutationsController Sut,

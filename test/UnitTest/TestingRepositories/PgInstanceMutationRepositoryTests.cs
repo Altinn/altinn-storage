@@ -717,6 +717,33 @@ public class PgInstanceMutationRepositoryTests
         );
     }
 
+    [Fact]
+    public void BuildCreateElementsPayload_UnlistedCreates_WritesThemAfterTheCreatesAsUnlisted()
+    {
+        Guid listedId = Guid.NewGuid();
+        Guid unlistedId = Guid.NewGuid();
+
+        string payload = PgInstanceMutationRepository.BuildCreateElementsPayload(
+            [new DataElement { Id = listedId.ToString(), DataType = "main" }.FromApiModel(null)],
+            [
+                new DataElement
+                {
+                    Id = unlistedId.ToString(),
+                    DataType = "signatures",
+                }.FromApiModel(null),
+            ]
+        );
+
+        using JsonDocument document = JsonDocument.Parse(payload);
+        Assert.Equal(2, document.RootElement.GetArrayLength());
+        JsonElement listed = document.RootElement[0];
+        Assert.Equal(listedId.ToString(), listed.GetProperty("elementId").GetString());
+        Assert.True(listed.GetProperty("listed").GetBoolean());
+        JsonElement unlisted = document.RootElement[1];
+        Assert.Equal(unlistedId.ToString(), unlisted.GetProperty("elementId").GetString());
+        Assert.False(unlisted.GetProperty("listed").GetBoolean());
+    }
+
     [Theory]
     [InlineData(DateTimeKind.Unspecified)]
     [InlineData(DateTimeKind.Local)]

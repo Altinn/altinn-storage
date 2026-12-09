@@ -157,7 +157,10 @@ public sealed class PgInstanceMutationRepository(
         AddNullableParameter(
             cmd.Parameters,
             NpgsqlDbType.Jsonb,
-            BuildCreateElementsPayload(mutation.CreateDataElements)
+            BuildCreateElementsPayload(
+                mutation.CreateDataElements,
+                mutation.UnlistedCreateDataElements
+            )
         );
         AddNullableParameter(
             cmd.Parameters,
@@ -220,10 +223,16 @@ public sealed class PgInstanceMutationRepository(
     }
 
     internal static string BuildCreateElementsPayload(
-        IReadOnlyList<DataElementInternal> dataElements
+        IReadOnlyList<DataElementInternal> dataElements,
+        IReadOnlyList<DataElementInternal> unlistedDataElements = null
     )
     {
-        if (dataElements is null || dataElements.Count == 0)
+        List<(DataElementInternal DataElement, bool Listed)> creates =
+        [
+            .. (dataElements ?? []).Select(dataElement => (dataElement, true)),
+            .. (unlistedDataElements ?? []).Select(dataElement => (dataElement, false)),
+        ];
+        if (creates.Count == 0)
         {
             return null;
         }
@@ -231,7 +240,7 @@ public sealed class PgInstanceMutationRepository(
         return BuildJsonPayload(writer =>
         {
             writer.WriteStartArray();
-            foreach (DataElementInternal dataElement in dataElements)
+            foreach ((DataElementInternal dataElement, bool listed) in creates)
             {
                 if (dataElement.Id == Guid.Empty)
                 {
@@ -256,6 +265,7 @@ public sealed class PgInstanceMutationRepository(
                 writer.WritePropertyName("element");
                 JsonSerializer.Serialize(writer, dataElement, _omitNullPropertiesJsonOptions);
                 WriteBlobVersionProperty(writer, "blobVersion", dataElement.BlobVersionId);
+                writer.WriteBoolean("listed", listed);
                 writer.WriteEndObject();
             }
 
