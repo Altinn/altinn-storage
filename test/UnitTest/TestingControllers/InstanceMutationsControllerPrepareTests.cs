@@ -53,7 +53,7 @@ public class InstanceMutationsControllerPrepareTests
 {
     private const string _org = BlobRepositoryAzuriteFixture.Org;
     private const string _orgNumber = "991825827";
-    private const string _appId = $"{BlobRepositoryAzuriteFixture.Org}/sign-in-mutation";
+    private const string _appId = $"{BlobRepositoryAzuriteFixture.Org}/prepared-mutation";
     private const string _partyId = "50001337";
     private const string _taskId = "Task_1";
     private const string _formDataType = "model";
@@ -855,7 +855,7 @@ public class InstanceMutationsControllerPrepareTests
     }
 
     [Fact]
-    public async Task CommitMutation_CommitPreparedExpiringBeforeTheCommitApplies_ReturnsGoneAndChangesNothing()
+    public async Task CommitMutation_CommitPreparedStoredInAnotherPlanFormat_ReturnsNotFoundAndChangesNothing()
     {
         // Arrange
         InstanceInternal instance = await CreateInstanceInTask();
@@ -864,25 +864,20 @@ public class InstanceMutationsControllerPrepareTests
             instance,
             SignOnly(Sign(UserSignee(), formData.Id))
         );
-        VisibleState before = await ReadVisibleState(instance);
-        InterceptingMutationRepository mutationRepository = new(
-            _dataElementFixture.InstanceMutationRepo,
-            beforeCommitPrepared: () => Expire(prepared.Id)
+        await PostgresUtil.RunSql(
+            $"update storage.instance_mutation_prepared set plan_format = plan_format + 1 where id = '{prepared.Id}'"
         );
+        VisibleState before = await ReadVisibleState(instance);
 
         // Act
-        ActionResult<InstanceMutationResponse> result = await CommitPrepared(
-            instance,
-            prepared.Id,
-            mutationRepository: mutationRepository
-        );
+        ActionResult<InstanceMutationResponse> result = await CommitPrepared(instance, prepared.Id);
 
         // Assert
         ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
             result.Result,
-            StatusCodes.Status410Gone
+            StatusCodes.Status404NotFound
         );
-        Assert.Equal("prepared_mutation_expired", problem.Type);
+        Assert.Equal("prepared_mutation_not_found", problem.Type);
         Assert.Equal(before, await ReadVisibleState(instance));
     }
 
@@ -1177,35 +1172,6 @@ public class InstanceMutationsControllerPrepareTests
         );
     }
 
-    [Fact]
-    public async Task PrepareMutation_ExpiredPreparedMutations_AreSweptByTheNextPrepare()
-    {
-        // Arrange
-        InstanceInternal instance = await CreateInstanceInTask();
-        DataElement formData = await CreateFormData(instance, "stored");
-        InstanceMutationPrepareResponse expired = await PrepareOk(
-            instance,
-            SignOnly(Sign(UserSignee(), formData.Id))
-        );
-        await Expire(expired.Id);
-        InstanceMutationPrepareResponse unexpired = await PrepareOk(
-            instance,
-            SignOnly(Sign(UserSignee(), formData.Id))
-        );
-
-        // Act
-        InstanceMutationPrepareResponse next = await PrepareOk(
-            instance,
-            SignOnly(Sign(UserSignee(), formData.Id))
-        );
-
-        // Assert
-        Assert.Equal(
-            new[] { unexpired.Id, next.Id }.Order(),
-            (await ReadPreparedMutationIds(instance)).Order()
-        );
-    }
-
     private async Task<Instance> SignAndCommit(
         InstanceInternal instance,
         DataElement formData,
@@ -1354,21 +1320,6 @@ public class InstanceMutationsControllerPrepareTests
         PostgresUtil.RunCountQuery(
             $"select count(*) from storage.instance_mutation_prepared where instance = '{instance.Id}'"
         );
-
-    private async Task<List<Guid>> ReadPreparedMutationIds(InstanceInternal instance)
-    {
-        await using Npgsql.NpgsqlCommand command = _dataElementFixture.DataSource.CreateCommand(
-            $"select id from storage.instance_mutation_prepared where instance = '{instance.Id}'"
-        );
-        await using Npgsql.NpgsqlDataReader reader = await command.ExecuteReaderAsync();
-        List<Guid> ids = [];
-        while (await reader.ReadAsync())
-        {
-            ids.Add(reader.GetGuid(0));
-        }
-
-        return ids;
-    }
 
     private static Task<int> Expire(Guid preparedMutationId) =>
         PostgresUtil.RunSql(
@@ -1748,16 +1699,11 @@ public class InstanceMutationsControllerPrepareTests
                 cancellationToken
             );
 
-        public Task<int> DeleteIdempotencyRecordsCreatedBefore(
+        public Task<int> DeleteExpiredMutationRecords(
             DateTime createdBeforeUtc,
             int batchSize = 10_000,
             CancellationToken cancellationToken = default
-        ) =>
-            inner.DeleteIdempotencyRecordsCreatedBefore(
-                createdBeforeUtc,
-                batchSize,
-                cancellationToken
-            );
+        ) => inner.DeleteExpiredMutationRecords(createdBeforeUtc, batchSize, cancellationToken);
 
         public Task<InstanceMutationApplyResult> Apply(
             Guid instanceGuid,
@@ -1801,17 +1747,17 @@ public class InstanceMutationsControllerPrepareTests
             return await inner.ReadPrepared(instanceGuid, preparedMutationId, cancellationToken);
         }
 
-        public Task<bool> DeletePrepared(
+        public Task DeletePrepared(
             Guid instanceGuid,
             Guid preparedMutationId,
             CancellationToken cancellationToken = default
         ) => inner.DeletePrepared(instanceGuid, preparedMutationId, cancellationToken);
 
         public async Task<InstanceMutationApplyResult> CommitPrepared(
-            Guid instanceGuid,
-            long instanceInternalId,
+            InstanceInternal instance,
             PreparedInstanceMutation prepared,
-            InstanceMutationCommit mutation,
+            ProcessState claimedProcess,
+            Guid? idempotencyKey,
             CancellationToken cancellationToken = default
         )
         {
@@ -1821,10 +1767,10 @@ public class InstanceMutationsControllerPrepareTests
             }
 
             return await inner.CommitPrepared(
-                instanceGuid,
-                instanceInternalId,
+                instance,
                 prepared,
-                mutation,
+                claimedProcess,
+                idempotencyKey,
                 cancellationToken
             );
         }

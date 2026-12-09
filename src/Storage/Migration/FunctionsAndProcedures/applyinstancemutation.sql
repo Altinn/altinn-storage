@@ -1,3 +1,6 @@
+-- A prepared mutation keeps this function's _createelements, _updateelements and _deleteelements
+-- input as its plan, under PgInstanceMutationRepository's plan format. A change to that input
+-- changes the plan format, so that a commit treats plans stored in the earlier format as gone.
 CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v3(
     _instanceguid UUID,
     _instanceinternalid BIGINT,

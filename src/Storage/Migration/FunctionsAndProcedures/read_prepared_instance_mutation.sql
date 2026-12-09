@@ -5,8 +5,8 @@ CREATE OR REPLACE FUNCTION storage.read_prepared_instance_mutation(
         baseinstanceversion INT,
         baseprocessstateversion INT,
         preparedby TEXT,
-        plan JSONB,
-        expires TIMESTAMPTZ
+        planformat INT,
+        plan JSONB
     )
     LANGUAGE plpgsql
 AS $BODY$
@@ -16,8 +16,8 @@ BEGIN
             prepared.base_instance_version,
             prepared.base_process_state_version,
             prepared.prepared_by,
-            prepared.plan,
-            prepared.expires
+            prepared.plan_format,
+            prepared.plan
         FROM storage.instance_mutation_prepared prepared
         WHERE prepared.id = _id
             AND prepared.instance = _instance;

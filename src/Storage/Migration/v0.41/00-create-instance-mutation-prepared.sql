@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS storage.instance_mutation_prepared
     base_instance_version INT NOT NULL,
     base_process_state_version INT NOT NULL,
     prepared_by TEXT NOT NULL,
+    plan_format INT NOT NULL,
     plan JSONB NOT NULL,
     created TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires TIMESTAMPTZ NOT NULL

@@ -1,4 +1,4 @@
-#nullable disable
+﻿#nullable disable
 
 using System;
 using System.Collections.Generic;
@@ -57,7 +57,7 @@ public class DataTests(DataElementFixture dataElementFixture)
     public async Task InitializeAsync()
     {
         string sql =
-            "delete from storage.instance_mutation_idempotency; delete from storage.instanceevents; delete from storage.dataelementblobversions; delete from storage.instances; delete from storage.dataelements;";
+            "delete from storage.instance_mutation_idempotency; delete from storage.instance_mutation_prepared; delete from storage.instanceevents; delete from storage.dataelementblobversions; delete from storage.instances; delete from storage.dataelements;";
 
         await PostgresUtil.RunSql(sql);
         await PostgresUtil.FreezeTime(_frozenTime);
@@ -3796,6 +3796,50 @@ public class DataTests(DataElementFixture dataElementFixture)
     }
 
     [Fact]
+    public async Task DeleteExpiredMutationRecords_DeletesOnlyExpiredPreparedMutations()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        Guid expired1 = Guid.NewGuid();
+        Guid expired2 = Guid.NewGuid();
+        Guid expired3 = Guid.NewGuid();
+        Guid unexpired = Guid.NewGuid();
+        await PostgresUtil.RunSql(
+            $"""
+            insert into storage.instance_mutation_prepared
+                (id, instance, base_instance_version, base_process_state_version, prepared_by, plan_format, plan, expires)
+            values
+                ('{expired1}', '{instanceGuid}', 1, 1, 'user:1337', 1, '[]', now() - interval '1 second'),
+                ('{expired2}', '{instanceGuid}', 1, 1, 'user:1337', 1, '[]', now() - interval '1 minute'),
+                ('{expired3}', '{instanceGuid}', 1, 1, 'user:1337', 1, '[]', now() - interval '1 day'),
+                ('{unexpired}', '{instanceGuid}', 1, 1, 'user:1337', 1, '[]', now() + interval '2 minutes');
+            """
+        );
+
+        // Act
+        int deleted = await dataElementFixture.InstanceMutationRepo.DeleteExpiredMutationRecords(
+            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            batchSize: 2,
+            cancellationToken: CancellationToken.None
+        );
+
+        // Assert
+        Assert.Equal(3, deleted);
+        Assert.Equal(
+            1,
+            await PostgresUtil.RunCountQuery(
+                $"select count(*) from storage.instance_mutation_prepared where instance = '{instanceGuid}'"
+            )
+        );
+        Assert.Equal(
+            1,
+            await PostgresUtil.RunCountQuery(
+                $"select count(*) from storage.instance_mutation_prepared where id = '{unexpired}'"
+            )
+        );
+    }
+
+    [Fact]
     public async Task AggregateMutation_DeleteIdempotencyRecordsCreatedBefore_DeletesOnlyExpiredRecords()
     {
         // Arrange
@@ -3828,12 +3872,11 @@ public class DataTests(DataElementFixture dataElementFixture)
         );
 
         // Act
-        int deleted =
-            await dataElementFixture.InstanceMutationRepo.DeleteIdempotencyRecordsCreatedBefore(
-                cutoffUtc,
-                batchSize: 2,
-                cancellationToken: CancellationToken.None
-            );
+        int deleted = await dataElementFixture.InstanceMutationRepo.DeleteExpiredMutationRecords(
+            cutoffUtc,
+            batchSize: 2,
+            cancellationToken: CancellationToken.None
+        );
 
         // Assert
         Assert.Equal(3, deleted);

@@ -821,7 +821,7 @@ public class CleanupControllerUnitTests
         DateTime capturedCutoff = default;
         instanceMutationRepositoryMock
             .Setup(repository =>
-                repository.DeleteIdempotencyRecordsCreatedBefore(
+                repository.DeleteExpiredMutationRecords(
                     It.IsAny<DateTime>(),
                     It.IsAny<int>(),
                     It.IsAny<CancellationToken>()

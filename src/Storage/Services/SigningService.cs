@@ -58,7 +58,7 @@ public class SigningService : ISigningService
     }
 
     /// <summary>
-    /// Validates a sign request as both the sign endpoint and an aggregate instance mutation's sign take it.
+    /// Validates a sign request as both the sign endpoint and a prepared mutation's sign take it.
     /// </summary>
     /// <returns>Null when the request is valid, otherwise the error to answer with.</returns>
     public static ServiceError ValidateSignRequest(SignRequest signRequest)

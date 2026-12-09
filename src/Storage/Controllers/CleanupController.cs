@@ -100,7 +100,7 @@ public class CleanupController(
     }
 
     /// <summary>
-    /// Invoke periodic cleanup of aggregate mutation idempotency records.
+    /// Invoke periodic cleanup of aggregate mutation idempotency records and expired prepared mutations.
     /// </summary>
     [HttpDelete("cleanupinstancemutationidempotency")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -116,14 +116,14 @@ public class CleanupController(
             DateTime deleteBeforeUtc = DateTime.UtcNow - retention;
 
             Stopwatch stopwatch = Stopwatch.StartNew();
-            int deleted = await instanceMutationRepository.DeleteIdempotencyRecordsCreatedBefore(
+            int deleted = await instanceMutationRepository.DeleteExpiredMutationRecords(
                 deleteBeforeUtc,
                 cancellationToken: cancellationToken
             );
             stopwatch.Stop();
 
             _logger.LogInformation(
-                "CleanupController // CleanupInstanceMutationIdempotency // {DeleteCount} idempotency records older than {RetentionHours} hours deleted in {Duration} s",
+                "CleanupController // CleanupInstanceMutationIdempotency // {DeleteCount} idempotency records older than {RetentionHours} hours and expired prepared mutations deleted in {Duration} s",
                 deleted,
                 retention.TotalHours,
                 stopwatch.Elapsed.TotalSeconds

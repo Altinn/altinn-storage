@@ -12,21 +12,21 @@ namespace Altinn.Platform.Storage.Models;
 /// <param name="Id">The prepared mutation's id.</param>
 /// <param name="InstanceGuid">The instance the mutation is for.</param>
 /// <param name="BaseVersions">The instance's versions when the mutation was prepared.</param>
-/// <param name="PreparedBy">The caller who prepared it: <c>user:</c>, <c>systemuser:</c> or <c>org:</c> and the id.</param>
-/// <param name="Expires">When the mutation can no longer be committed.</param>
+/// <param name="PreparedBy">The caller who prepared it, as <c>ClaimsPrincipalExtensions.GetCallerKey</c> names it.</param>
 /// <param name="Plan">What the commit applies.</param>
 public sealed record PreparedInstanceMutation(
     Guid Id,
     Guid InstanceGuid,
     StorageVersions BaseVersions,
     string PreparedBy,
-    DateTime Expires,
     PreparedInstanceMutationPlan Plan
 );
 
 /// <summary>
 /// The writes, events and post-commit work of a prepared mutation. The data element writes are kept in the shape the
-/// aggregate mutation function takes them.
+/// aggregate mutation function takes them, so the plan is stored with a format version: a change to this record or to
+/// that function's input changes the format, and a commit treats a plan stored in another format as gone, which the
+/// app takes as an abandoned prepare.
 /// </summary>
 /// <param name="CreateElements">The create payload, with the sign document as an unlisted create.</param>
 /// <param name="UpdateElements">The update payload.</param>

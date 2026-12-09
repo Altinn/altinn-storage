@@ -43,7 +43,14 @@ public sealed class PgInstanceMutationRepository(
         "select * from storage.read_instance_mutation_idempotency($1)";
     private const string _readInstanceSql = "select * from storage.readinstance_v2($1)";
     private const string _insertPreparedSql =
-        "select storage.insert_prepared_instance_mutation($1, $2, $3, $4, $5, $6, $7)";
+        "select storage.insert_prepared_instance_mutation($1, $2, $3, $4, $5, $6, $7, $8)";
+
+    /// <summary>
+    /// The format of the stored <see cref="PreparedInstanceMutationPlan"/>. Change it whenever the plan record or the
+    /// element payloads that storage.applyinstancemutation takes change, so that plans of the earlier format read as
+    /// gone instead of being committed in a shape the function no longer takes.
+    /// </summary>
+    private const int _preparedPlanFormat = 1;
     private const string _readPreparedSql =
         "select * from storage.read_prepared_instance_mutation($1, $2)";
     private const string _deletePreparedSql =
@@ -103,7 +110,7 @@ public sealed class PgInstanceMutationRepository(
     }
 
     /// <inheritdoc/>
-    public async Task<int> DeleteIdempotencyRecordsCreatedBefore(
+    public async Task<int> DeleteExpiredMutationRecords(
         DateTime createdBeforeUtc,
         int batchSize = 10_000,
         CancellationToken cancellationToken = default
@@ -152,21 +159,60 @@ public sealed class PgInstanceMutationRepository(
 
     /// <inheritdoc/>
     public Task<InstanceMutationApplyResult> CommitPrepared(
-        Guid instanceGuid,
-        long instanceInternalId,
+        InstanceInternal instance,
         PreparedInstanceMutation prepared,
-        InstanceMutationCommit mutation,
+        ProcessState claimedProcess,
+        Guid? idempotencyKey,
         CancellationToken cancellationToken = default
     )
     {
         PreparedInstanceMutationPlan plan = prepared.Plan;
+        DateTime lastChanged = DateTime.UtcNow;
+        List<string> instanceUpdateProperties = [];
+        if (plan.PresentationTexts?.Count > 0)
+        {
+            instanceUpdateProperties.Add(nameof(InstanceInternal.PresentationTexts));
+        }
+
+        if (plan.DataValues?.Count > 0)
+        {
+            instanceUpdateProperties.Add(nameof(InstanceInternal.DataValues));
+        }
+
+        if (claimedProcess is not null)
+        {
+            instanceUpdateProperties.Add(nameof(InstanceInternal.Process));
+        }
+
+        InstanceInternal instanceUpdates = new()
+        {
+            Id = instance.Id,
+            InstanceOwner = instance.InstanceOwner,
+            Org = instance.Org,
+            AppId = instance.AppId,
+            Created = instance.Created,
+            Process = claimedProcess ?? instance.Process,
+            PresentationTexts = plan.PresentationTexts,
+            DataValues = plan.DataValues,
+        };
+
         return ApplyPayloads(
-            instanceGuid,
-            instanceInternalId,
-            mutation with
-            {
-                InstanceEvents = [.. plan.Events, .. mutation.InstanceEvents],
-            },
+            instance.Id,
+            instance.InternalId,
+            new InstanceMutationCommit(
+                [],
+                [],
+                [],
+                instanceUpdates,
+                instanceUpdateProperties,
+                prepared.BaseVersions.InstanceVersion,
+                prepared.BaseVersions.ProcessStateVersion,
+                plan.Events,
+                idempotencyKey,
+                // The prepared writes are the preparer's, so the commit records them as theirs, at its own time.
+                lastChanged,
+                plan.LastChangedBy
+            ),
             plan.CreateElements?.GetRawText(),
             plan.UpdateElements?.GetRawText(),
             plan.DeleteElements?.GetRawText(),
@@ -246,6 +292,7 @@ public sealed class PgInstanceMutationRepository(
         cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, mutation.ExpectedInstanceVersion);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, mutation.ExpectedProcessStateVersion);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Text, preparedBy);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, _preparedPlanFormat);
         cmd.Parameters.AddWithValue(
             NpgsqlDbType.Jsonb,
             JsonSerializer.Serialize(plan, PersistedJson.Options)
@@ -268,7 +315,10 @@ public sealed class PgInstanceMutationRepository(
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
 
         await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        if (
+            !await reader.ReadAsync(cancellationToken)
+            || reader.GetInt32(reader.GetOrdinal("planformat")) != _preparedPlanFormat
+        )
         {
             return null;
         }
@@ -281,7 +331,6 @@ public sealed class PgInstanceMutationRepository(
                 reader.GetInt32(reader.GetOrdinal("baseprocessstateversion"))
             ),
             reader.GetString(reader.GetOrdinal("preparedby")),
-            reader.GetFieldValue<DateTime>(reader.GetOrdinal("expires")),
             JsonSerializer.Deserialize<PreparedInstanceMutationPlan>(
                 reader.GetString(reader.GetOrdinal("plan")),
                 PersistedJson.Options
@@ -290,7 +339,7 @@ public sealed class PgInstanceMutationRepository(
     }
 
     /// <inheritdoc/>
-    public async Task<bool> DeletePrepared(
+    public async Task DeletePrepared(
         Guid instanceGuid,
         Guid preparedMutationId,
         CancellationToken cancellationToken = default
@@ -299,7 +348,7 @@ public sealed class PgInstanceMutationRepository(
         await using NpgsqlCommand cmd = dataSource.CreateCommand(_deletePreparedSql);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, preparedMutationId);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, instanceGuid);
-        return (bool)await cmd.ExecuteScalarAsync(cancellationToken);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async Task<InstanceMutationApplyResult> ApplyPayloads(
