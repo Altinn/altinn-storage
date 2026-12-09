@@ -829,15 +829,6 @@ public class InstanceMutationsController(
         return null;
     }
 
-    // A user id is a positive int without leading zeros. An organisation number has nine digits.
-    private static bool IsUserIdOrOrgNumber(string value) =>
-        value.Length > 0
-        && value.All(char.IsAsciiDigit)
-        && (
-            value.Length == 9
-            || value[0] != '0' && int.TryParse(value, out int userId) && userId > 0
-        );
-
     private static bool TryFindDuplicateDataElementId(
         IEnumerable<Guid> dataElementIds,
         out Guid duplicateDataElementId
@@ -1834,6 +1825,15 @@ public class InstanceMutationsController(
 
         return null;
     }
+
+    // A user id is a positive int without leading zeros. An organisation number has nine digits.
+    private static bool IsUserIdOrOrgNumber(string value) =>
+        value.Length > 0
+        && value.All(char.IsAsciiDigit)
+        && (
+            value.Length == 9
+            || value[0] != '0' && int.TryParse(value, out int userId) && userId > 0
+        );
 
     private static bool IsTerminalWorkflowDeleteInstanceRequest(
         InstanceMutationRequest request,
