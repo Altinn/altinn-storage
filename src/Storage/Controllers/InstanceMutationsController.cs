@@ -25,6 +25,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 
 namespace Altinn.Platform.Storage.Controllers;
 
@@ -71,6 +72,9 @@ public class InstanceMutationsController(
     private static readonly TimeSpan _preparedMutationLifetime = TimeSpan.FromMinutes(2);
 
     private static readonly FormOptions _defaultFormOptions = new();
+
+    private static readonly IContractResolver _prepareRequestContractResolver =
+        new RefuseUnknownMembersOf<InstanceMutationPrepareRequest>();
 
     /// <summary>
     /// Commits a batch of mutations for a single instance.
@@ -195,7 +199,7 @@ public class InstanceMutationsController(
             MultipartReader multipartReader,
             ProblemDetails requestProblem
         ) = await ReadMutationRequestEnvelope<InstanceMutationRequest>(
-            MissingMemberHandling.Ignore,
+            contractResolver: null,
             cancellationToken
         );
         if (requestProblem is not null)
@@ -440,7 +444,7 @@ public class InstanceMutationsController(
             MultipartReader multipartReader,
             ProblemDetails requestProblem
         ) = await ReadMutationRequestEnvelope<InstanceMutationPrepareRequest>(
-            MissingMemberHandling.Error,
+            _prepareRequestContractResolver,
             cancellationToken
         );
         if (requestProblem is not null)
@@ -2046,7 +2050,7 @@ public class InstanceMutationsController(
         MultipartReader Reader,
         ProblemDetails Problem
     )> ReadMutationRequestEnvelope<TRequest>(
-        MissingMemberHandling missingMemberHandling,
+        IContractResolver contractResolver,
         CancellationToken cancellationToken
     )
         where TRequest : class
@@ -2144,11 +2148,12 @@ public class InstanceMutationsController(
         {
             mutationJsonStream.Position = 0;
             using var jsonReader = new JsonTextReader(new StreamReader(mutationJsonStream));
-            JsonSerializer serializer = new()
+            JsonSerializer serializer = new() { CheckAdditionalContent = true };
+            if (contractResolver is not null)
             {
-                CheckAdditionalContent = true,
-                MissingMemberHandling = missingMemberHandling,
-            };
+                serializer.ContractResolver = contractResolver;
+            }
+
             TRequest request = serializer.Deserialize<TRequest>(jsonReader);
             return request is null
                 ? (null, null, InvalidMutationRequest("The mutation request body is required."))
@@ -2927,6 +2932,25 @@ public class InstanceMutationsController(
             Title = "Invalid multipart body",
             Detail = detail,
         };
+
+    /// <summary>
+    /// Refuses unknown members of <typeparamref name="T"/> itself, so that an operation a request must not carry is
+    /// refused rather than ignored, while nested models ignore unknown members, as the aggregate mutation does, so
+    /// that a newer client's fields don't break an older Storage.
+    /// </summary>
+    private sealed class RefuseUnknownMembersOf<T> : DefaultContractResolver
+    {
+        protected override JsonObjectContract CreateObjectContract(Type objectType)
+        {
+            JsonObjectContract contract = base.CreateObjectContract(objectType);
+            if (objectType == typeof(T))
+            {
+                contract.MissingMemberHandling = MissingMemberHandling.Error;
+            }
+
+            return contract;
+        }
+    }
 
     private sealed record StagedBlob(
         string Org,

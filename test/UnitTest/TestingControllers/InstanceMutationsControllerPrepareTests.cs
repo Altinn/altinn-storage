@@ -36,6 +36,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Xunit;
 using static Altinn.Platform.Storage.UnitTest.TestingControllers.InstanceMutationRequests;
 using JsonSerializer = System.Text.Json.JsonSerializer;
@@ -103,6 +104,7 @@ public class InstanceMutationsControllerPrepareTests
         WithProcessState,
         WithExpectedProcessStatus,
         WithCommitPrepared,
+        WithUnknownMember,
     }
 
     public enum UnsignableElement
@@ -490,6 +492,7 @@ public class InstanceMutationsControllerPrepareTests
     [InlineData(PrepareRefusal.WithProcessState, 400, "invalid_mutation_request")]
     [InlineData(PrepareRefusal.WithExpectedProcessStatus, 400, "invalid_mutation_request")]
     [InlineData(PrepareRefusal.WithCommitPrepared, 400, "invalid_mutation_request")]
+    [InlineData(PrepareRefusal.WithUnknownMember, 400, "invalid_mutation_request")]
     public async Task PrepareMutation_Refused_StagesNothing(
         PrepareRefusal refusal,
         int status,
@@ -503,7 +506,7 @@ public class InstanceMutationsControllerPrepareTests
         SignRequest sign = request.Sign ?? new SignRequest();
         int currentVersion = (await ReadVersions(instance)).InstanceVersion;
         MutationHeaders? headers = null;
-        string? extraMember = null;
+        Action<JObject>? editJson = null;
         switch (refusal)
         {
             case PrepareRefusal.WithoutInstanceVersion:
@@ -531,13 +534,17 @@ public class InstanceMutationsControllerPrepareTests
                 sign.DataElementSignatures[0].DataElementId = "not-a-guid";
                 break;
             case PrepareRefusal.WithProcessState:
-                extraMember = "\"processState\":{\"events\":[]}";
+                editJson = json => json["processState"] = new JObject { ["events"] = new JArray() };
                 break;
             case PrepareRefusal.WithExpectedProcessStatus:
-                extraMember = "\"expectedProcessStatus\":\"idle\"";
+                editJson = json => json["expectedProcessStatus"] = "idle";
                 break;
             case PrepareRefusal.WithCommitPrepared:
-                extraMember = $"\"commitPrepared\":{{\"id\":\"{Guid.NewGuid()}\"}}";
+                editJson = json =>
+                    json["commitPrepared"] = new JObject { ["id"] = Guid.NewGuid().ToString() };
+                break;
+            case PrepareRefusal.WithUnknownMember:
+                editJson = json => json["fromANewerApp"] = true;
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(refusal), refusal, null);
@@ -551,7 +558,7 @@ public class InstanceMutationsControllerPrepareTests
             request,
             EndUser(),
             headers,
-            extraMember,
+            editJson,
             ("form", "final")
         );
 
@@ -564,6 +571,41 @@ public class InstanceMutationsControllerPrepareTests
         }
 
         Assert.Equal(before, await ReadStagedState(instance));
+    }
+
+    [Fact]
+    public async Task PrepareMutation_UnknownMembersInNestedModels_AreIgnoredAsTheAggregateMutationDoes()
+    {
+        // Arrange
+        InstanceInternal instance = await CreateInstanceInTask();
+        DataElement formData = await CreateFormData(instance, "draft");
+
+        // Act
+        ActionResult<InstanceMutationPrepareResponse> result = await Prepare(
+            instance,
+            UpdateAndSign(formData),
+            EndUser(),
+            editJson: json =>
+            {
+                Assert.IsType<JObject>(json.SelectToken("updateDataElements[0]"))["fromANewerApp"] =
+                    new JObject { ["x"] = 1 };
+                Assert.IsType<JObject>(json.SelectToken("sign"))["fromANewerApp"] = true;
+                Assert.IsType<JObject>(json.SelectToken("sign.signee"))["fromANewerApp"] = "yes";
+            },
+            parts: ("form", "final")
+        );
+
+        // Assert
+        CreatedResult created = Assert.IsType<CreatedResult>(result.Result);
+        InstanceMutationPrepareResponse response = Assert.IsType<InstanceMutationPrepareResponse>(
+            created.Value
+        );
+        Assert.Equal(
+            Sha256("final"),
+            Assert
+                .Single(Assert.IsType<SignDocument>(response.SignDocument).DataElementSignatures)
+                .Sha256Hash
+        );
     }
 
     [Theory]
@@ -1483,7 +1525,7 @@ public class InstanceMutationsControllerPrepareTests
         InstanceMutationPrepareRequest request,
         ClaimsPrincipal caller,
         MutationHeaders? headers = null,
-        string? extraMember = null,
+        Action<JObject>? editJson = null,
         params (string PartName, string Content)[] parts
     )
     {
@@ -1493,13 +1535,14 @@ public class InstanceMutationsControllerPrepareTests
             (await ReadVersions(instance)).InstanceVersion,
             ProcessStateVersion: null
         );
-        string json = JsonConvert.SerializeObject(request);
-        if (extraMember is not null)
-        {
-            json = $"{json[..^1]},{extraMember}}}";
-        }
+        JObject json = JObject.FromObject(request);
+        editJson?.Invoke(json);
 
-        DefaultHttpContext httpContext = SetBody(new() { User = caller }, json, parts);
+        DefaultHttpContext httpContext = SetBody(
+            new() { User = caller },
+            json.ToString(Formatting.None),
+            parts
+        );
         return await CreateController(httpContext, mutationRepository: null)
             .PrepareMutation(
                 int.Parse(_partyId, CultureInfo.InvariantCulture),
