@@ -40,6 +40,9 @@ $BODY$;
 
 
 -- applyinstancemutation.sql:
+-- A prepared mutation keeps this function's _createelements, _updateelements and _deleteelements
+-- input as its plan, under PgInstanceMutationRepository's plan format. A change to that input
+-- changes the plan format, so that a commit treats plans stored in the earlier format as gone.
 CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v3(
     _instanceguid UUID,
     _instanceinternalid BIGINT,
@@ -520,15 +523,13 @@ $BODY$;
 CREATE OR REPLACE FUNCTION storage.delete_prepared_instance_mutation(
     _id UUID,
     _instance UUID)
-    RETURNS BOOLEAN
+    RETURNS void
     LANGUAGE plpgsql
 AS $BODY$
 BEGIN
     DELETE FROM storage.instance_mutation_prepared prepared
     WHERE prepared.id = _id
         AND prepared.instance = _instance;
-
-    RETURN FOUND;
 END;
 $BODY$;
 
@@ -694,6 +695,7 @@ CREATE OR REPLACE FUNCTION storage.deleteinstancemutationidempotency(_createdbef
 AS $BODY$
 DECLARE
     _deleteCount INTEGER;
+    _preparedDeleteCount INTEGER;
 BEGIN
     DELETE FROM storage.instance_mutation_idempotency
         WHERE ctid IN (
@@ -704,7 +706,18 @@ BEGIN
         );
     GET DIAGNOSTICS _deleteCount = ROW_COUNT;
 
-    RETURN _deleteCount;
+    -- An expired prepared mutation can no longer be committed. Its staged blobs stay detached and
+    -- go with orphan blob cleanup.
+    DELETE FROM storage.instance_mutation_prepared
+        WHERE ctid IN (
+            SELECT ctid
+            FROM storage.instance_mutation_prepared
+            WHERE expires < clock_timestamp()
+            LIMIT _batchsize
+        );
+    GET DIAGNOSTICS _preparedDeleteCount = ROW_COUNT;
+
+    RETURN _deleteCount + _preparedDeleteCount;
 END;
 $BODY$;
 
@@ -966,27 +979,20 @@ CREATE OR REPLACE FUNCTION storage.insert_prepared_instance_mutation(
     _baseinstanceversion INT,
     _baseprocessstateversion INT,
     _preparedby TEXT,
+    _planformat INT,
     _plan JSONB,
     _expires TIMESTAMPTZ)
     RETURNS void
     LANGUAGE plpgsql
 AS $BODY$
 BEGIN
+    -- _planformat names the shape of _plan, which holds storage.applyinstancemutation_v3's element
+    -- input. A Storage that stores another shape uses another format, and a commit treats a plan in a
+    -- format it does not know as gone.
     INSERT INTO storage.instance_mutation_prepared
-        (id, instance, base_instance_version, base_process_state_version, prepared_by, plan, expires)
+        (id, instance, base_instance_version, base_process_state_version, prepared_by, plan_format, plan, expires)
     VALUES
-        (_id, _instance, _baseinstanceversion, _baseprocessstateversion, _preparedby, _plan, _expires);
-
-    -- Expired prepared mutations are swept a batch at a time as new ones are prepared; their staged
-    -- blobs stay detached and go with orphan blob cleanup.
-    DELETE FROM storage.instance_mutation_prepared expired
-    WHERE expired.id IN (
-        SELECT candidate.id
-        FROM storage.instance_mutation_prepared candidate
-        WHERE candidate.expires < clock_timestamp()
-        ORDER BY candidate.expires
-        LIMIT 100
-        FOR UPDATE SKIP LOCKED);
+        (_id, _instance, _baseinstanceversion, _baseprocessstateversion, _preparedby, _planformat, _plan, _expires);
 END;
 $BODY$;
 
@@ -1350,8 +1356,8 @@ CREATE OR REPLACE FUNCTION storage.read_prepared_instance_mutation(
         baseinstanceversion INT,
         baseprocessstateversion INT,
         preparedby TEXT,
-        plan JSONB,
-        expires TIMESTAMPTZ
+        planformat INT,
+        plan JSONB
     )
     LANGUAGE plpgsql
 AS $BODY$
@@ -1361,8 +1367,8 @@ BEGIN
             prepared.base_instance_version,
             prepared.base_process_state_version,
             prepared.prepared_by,
-            prepared.plan,
-            prepared.expires
+            prepared.plan_format,
+            prepared.plan
         FROM storage.instance_mutation_prepared prepared
         WHERE prepared.id = _id
             AND prepared.instance = _instance;
