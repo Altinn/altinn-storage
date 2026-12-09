@@ -35,7 +35,8 @@ public class InstanceMutationPrepareResponse
     public List<string> CreatedDataElementIds { get; set; } = new List<string>();
 
     /// <summary>
-    /// The content of the sign document, which is the instance's data element with the same id.
+    /// The content of the sign document, which is the instance's data element with the same id, when the prepare
+    /// carried a sign.
     /// </summary>
     [JsonProperty(PropertyName = "signDocument")]
     public SignDocument? SignDocument { get; set; }

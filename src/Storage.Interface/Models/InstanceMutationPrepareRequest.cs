@@ -4,8 +4,8 @@ using Newtonsoft.Json;
 namespace Altinn.Platform.Storage.Interface.Models;
 
 /// <summary>
-/// Request body for preparing a mutation of one instance: data writes and a sign that the caller makes now, and that
-/// the app that owns the instance commits later with <see cref="InstanceMutationRequest.CommitPrepared"/>.
+/// Request body for preparing a mutation of one instance: data writes, a sign, or both, that the caller makes now,
+/// and that the app that owns the instance commits later with <see cref="InstanceMutationRequest.CommitPrepared"/>.
 /// </summary>
 public class InstanceMutationPrepareRequest
 {
@@ -41,7 +41,7 @@ public class InstanceMutationPrepareRequest
     public Dictionary<string, string?>? PresentationTexts { get; set; }
 
     /// <summary>
-    /// Required sign by the caller, as the sign endpoint makes it. Storage hashes each listed data element as the
+    /// Optional sign by the caller, as the sign endpoint makes it. Storage hashes each listed data element as the
     /// prepared writes leave it.
     /// </summary>
     [JsonProperty(PropertyName = "sign")]
