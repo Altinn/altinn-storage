@@ -171,6 +171,8 @@
     Altinn.Platform.Storage.Controllers.ErrorController.Error (Altinn.Platform.Storage),
     Altinn.Platform.Storage.Controllers.InstanceLockController.AcquireInstanceLock (Altinn.Platform.Storage),
     Altinn.Platform.Storage.Controllers.InstanceLockController.UpdateInstanceLock (Altinn.Platform.Storage),
+    Altinn.Platform.Storage.Controllers.InstanceMutationsController.DiscardPreparedMutation (Altinn.Platform.Storage),
+    Altinn.Platform.Storage.Controllers.InstanceMutationsController.PrepareMutation (Altinn.Platform.Storage),
     Altinn.Platform.Storage.Controllers.InstancesController.UpdateDataValues (Altinn.Platform.Storage),
     Altinn.Platform.Storage.Controllers.InstancesController.UpdatePresentationTexts (Altinn.Platform.Storage),
     Altinn.Platform.Storage.Controllers.MessageBoxInstancesController.Delete (Altinn.Platform.Storage),

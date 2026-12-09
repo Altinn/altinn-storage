@@ -1797,7 +1797,7 @@
           "InstanceMutations"
         ],
         "summary": "Commits a batch of mutations for a single instance.\nFor multipart requests, the first part must be the `mutation` JSON field;\neach subsequent part must match exactly one `contentPartName` in the request.\nUnknown, duplicate, or missing file parts are rejected with 400 Bad Request.",
-        "description": "After the request is validated, the instance is loaded and the caller is authorized to\n`write` to it. Then idempotent replay\nis checked before process-state, presentation-text, data-value, substatus, caller-result, sign,\nper-data-type write, complete-confirmation, and delete-instance authorization. A mutation that\ncarries only a caller result writes only its idempotency record and raises no version, so its\nreplay is found when it is applied, after authorization. A complete confirmation\nadditionally requires the `complete` action and is recorded for the calling\norganisation only; an organisation that already has a confirmation keeps the one it has, and\nthe remaining operations commit either way. Only the instance's own organisation can set the\nsubstatus or a caller result. An admitted replay is a no-op and uses the snapshot\nreturned by replay admission. For non-replays, operation-specific authorization is evaluated\nagainst the controller's instance snapshot; data-element update and delete references missing\nfrom that snapshot are rejected by later plan validation. Process-state authorization admits a\nmutation on an instance without a current task only from the app that owns the instance. A\ndelete-instance mutation returns 403 while the application's\n`PreventInstanceDeletionForDays` period, counted from when the instance was archived, has\nnot passed. A missing instance returns 404 before any authorization.\n`processState.state` cannot be combined with data-element creates, updates, or deletes\n(400). A data-element create, update, or delete of a data type with `taskIds` returns 409\nunless the instance's current task is in `taskIds`; once the process has ended, elements\nof a data type with `autoDeleteOnProcessEnd` may still be deleted.\nA sign can only come from the app that owns the instance (403). It needs\n`If-Instance-Version-Match` and a `signedBy` user, and cannot be combined with\n`processState.state` or `deleteInstance` (400). Every element it lists must exist once\nthe mutation is applied (400), and is hashed as the mutation leaves it. The sign document is\nstored as the sign endpoint stores it, in place of the signee's earlier one, and its data type\nis checked as a create's. `createdDataElementIds` does not list the sign document.\nA request with no operations and an idempotency key is a lookup that commits nothing and needs\nonly `write` on the instance. When a mutation is committed under the key it returns that\nmutation's replay, 412 when the instance has moved past the version the mutation produced or\nthe expected instance version is not the one it was committed on, or 409 when the key belongs\nto another instance. When no mutation is committed under the key it returns 204 if the version\npreconditions hold, and 412 otherwise.",
+        "description": "After the request is validated, the instance is loaded and the caller is authorized to\n`write` to it. Then idempotent replay\nis checked before process-state, presentation-text, data-value, substatus, caller-result,\ncommit-prepared, per-data-type write, complete-confirmation, and delete-instance authorization.\nA mutation that\ncarries only a caller result writes only its idempotency record and raises no version, so its\nreplay is found when it is applied, after authorization. A complete confirmation\nadditionally requires the `complete` action and is recorded for the calling\norganisation only; an organisation that already has a confirmation keeps the one it has, and\nthe remaining operations commit either way. Only the instance's own organisation can set the\nsubstatus or a caller result. An admitted replay is a no-op and uses the snapshot\nreturned by replay admission. For non-replays, operation-specific authorization is evaluated\nagainst the controller's instance snapshot; data-element update and delete references missing\nfrom that snapshot are rejected by later plan validation. Process-state authorization admits a\nmutation on an instance without a current task only from the app that owns the instance. A\ndelete-instance mutation returns 403 while the application's\n`PreventInstanceDeletionForDays` period, counted from when the instance was archived, has\nnot passed. A missing instance returns 404 before any authorization.\n`processState.state` cannot be combined with data-element creates, updates, or deletes\n(400). A data-element create, update, or delete of a data type with `taskIds` returns 409\nunless the instance's current task is in `taskIds`; once the process has ended, elements\nof a data type with `autoDeleteOnProcessEnd` may still be deleted.\n`commitPrepared` commits a mutation that the prepare endpoint prepared, and can only come\nfrom the app that owns the instance (403) with nothing else but `expectedProcessStatus`\n(400). Its `processStatus` sets the status of the instance's current process, which is\nthe one process change a commit of data writes can make. The instance must be at the versions\nthe mutation was prepared at (412), and the prepared mutation must exist (404) and be unexpired\n(410). `createdDataElementIds` lists the prepared creates, without the sign document.\nA request with no operations and an idempotency key is a lookup that commits nothing and needs\nonly `write` on the instance. When a mutation is committed under the key it returns that\nmutation's replay, 412 when the instance has moved past the version the mutation produced or\nthe expected instance version is not the one it was committed on, or 409 when the key belongs\nto another instance. When no mutation is committed under the key it returns 204 if the version\npreconditions hold, and 412 otherwise.",
         "parameters": [
           {
             "name": "instanceOwnerPartyId",
@@ -1920,6 +1920,210 @@
           },
           "422": {
             "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/instances/{instanceOwnerPartyId}/{instanceGuid}/mutations/prepare": {
+      "post": {
+        "tags": [
+          "InstanceMutations"
+        ],
+        "summary": "Prepares data writes, a sign, or both by the caller, for the app that owns the instance to commit later with\n`commitPrepared` in an aggregate mutation. The request has the aggregate mutation's form, with an\nAltinn.Platform.Storage.Interface.Models.InstanceMutationPrepareRequest as its JSON.",
+        "description": "The caller needs `write` on the instance, as for the aggregate mutation, and for a sign `sign` on\nits current task, as for the sign endpoint. The instance must be idle and at `If-Instance-Version-Match`.\nThe writes are checked as the aggregate mutation checks them, and a sign document as one more create. Each signed\nelement is hashed as the prepared writes leave it, and must exist once they are applied; the signer's earlier\nsign document, which the sign replaces, cannot be signed. The sign document and every event are attributed to\nthe caller, at the prepare's time. Nothing becomes visible: the prepared mutation is kept for two minutes, and\nits staged blobs go through orphan blob cleanup when it is not committed.",
+        "parameters": [
+          {
+            "name": "instanceOwnerPartyId",
+            "in": "path",
+            "description": "The party id of the instance owner.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "instanceGuid",
+            "in": "path",
+            "description": "The id of the instance.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Instance-Version-Match",
+            "in": "header",
+            "description": "Required expected aggregate instance version.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Process-State-Version-Match",
+            "in": "header",
+            "description": "Optional expected process-state version.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceMutationPrepareResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/instances/{instanceOwnerPartyId}/{instanceGuid}/mutations/prepared/{preparedMutationId}": {
+      "delete": {
+        "tags": [
+          "InstanceMutations"
+        ],
+        "summary": "Discards a prepared mutation, so that it can no longer be committed. Only the caller who prepared it and the\napp that owns the instance can discard it, and discarding one that is gone succeeds.",
+        "parameters": [
+          {
+            "name": "instanceOwnerPartyId",
+            "in": "path",
+            "description": "The party id of the instance owner.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "instanceGuid",
+            "in": "path",
+            "description": "The id of the instance.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "preparedMutationId",
+            "in": "path",
+            "description": "The id of the prepared mutation.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6183,6 +6387,33 @@
         },
         "additionalProperties": false
       },
+      "InstanceMutationPrepareResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expires": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "instance": {
+            "$ref": "#/components/schemas/Instance"
+          },
+          "createdDataElementIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "signDocument": {
+            "$ref": "#/components/schemas/SignDocument"
+          }
+        },
+        "additionalProperties": false
+      },
       "InstanceMutationResponse": {
         "type": "object",
         "properties": {
@@ -6970,6 +7201,51 @@
           "saveToDataType": {
             "type": "string",
             "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SignDocument": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "instanceGuid": {
+            "type": "string",
+            "nullable": true
+          },
+          "signedTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signeeInfo": {
+            "$ref": "#/components/schemas/Signee"
+          },
+          "dataElementSignatures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignDocumentDataElementSignature"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SignDocumentDataElementSignature": {
+        "type": "object",
+        "properties": {
+          "dataElementId": {
+            "type": "string",
+            "nullable": true
+          },
+          "sha256Hash": {
+            "type": "string",
+            "nullable": true
+          },
+          "signed": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

@@ -40,7 +40,7 @@ $BODY$;
 
 
 -- applyinstancemutation.sql:
-CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v2(
+CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v3(
     _instanceguid UUID,
     _instanceinternalid BIGINT,
     _expectedinstanceversion INT,
@@ -54,7 +54,8 @@ CREATE OR REPLACE FUNCTION storage.applyinstancemutation_v2(
     _deleteelements JSONB,
     _instanceupdate JSONB,
     _events JSONB,
-    _outbox JSONB
+    _outbox JSONB,
+    _preparedmutationid UUID
 )
     RETURNS TABLE (
         replayed BOOLEAN,
@@ -84,6 +85,7 @@ DECLARE
     _newinstanceversion INT;
     _newprocessstateversion INT;
     _composedinstance JSONB;
+    _preparedexpires TIMESTAMPTZ;
 BEGIN
     -- Refusals are ordered, and the first one that matches ends the mutation through
     -- storage.raiseinstancemutationerror:
@@ -92,6 +94,8 @@ BEGIN
     --   instance_version_mismatch       caller-supplied fences, checked before any other
     --   process_state_version_mismatch  state the instance is in
     --   process_status_conflict         unfenced callers only: a non-idle process takes no writes
+    --   prepared_mutation_not_found     the prepared mutation to commit is gone (discarded, committed, swept)
+    --   prepared_mutation_expired       the prepared mutation to commit has expired
     -- Data element refusals (not found, blob version, locked) come last: the
     -- create, update and delete statements carry their own conditions, and the diagnose*
     -- procedures identify the offending element when a statement matches fewer rows than
@@ -195,6 +199,31 @@ BEGIN
             _currentprocessstateversion,
             NULL::UUID,
             _currentprocessstatus);
+    END IF;
+
+    -- A committed prepared mutation is removed with the commit, so it is committed at most once.
+    IF _preparedmutationid IS NOT NULL
+    THEN
+        DELETE FROM storage.instance_mutation_prepared prepared
+        WHERE prepared.id = _preparedmutationid
+            AND prepared.instance = _instanceguid
+        RETURNING prepared.expires INTO _preparedexpires;
+
+        IF NOT FOUND
+        THEN
+            CALL storage.raiseinstancemutationerror(
+                'prepared_mutation_not_found',
+                _currentinstanceversion,
+                _currentprocessstateversion);
+        END IF;
+
+        IF _preparedexpires <= clock_timestamp()
+        THEN
+            CALL storage.raiseinstancemutationerror(
+                'prepared_mutation_expired',
+                _currentinstanceversion,
+                _currentprocessstateversion);
+        END IF;
     END IF;
 
     IF jsonb_array_length(_createelements) > 0
@@ -483,6 +512,23 @@ BEGIN
         _blobstorageorg,
         _storageaccountnumber,
         NOW());
+END;
+$BODY$;
+
+
+-- delete_prepared_instance_mutation.sql:
+CREATE OR REPLACE FUNCTION storage.delete_prepared_instance_mutation(
+    _id UUID,
+    _instance UUID)
+    RETURNS BOOLEAN
+    LANGUAGE plpgsql
+AS $BODY$
+BEGIN
+    DELETE FROM storage.instance_mutation_prepared prepared
+    WHERE prepared.id = _id
+        AND prepared.instance = _instance;
+
+    RETURN FOUND;
 END;
 $BODY$;
 
@@ -913,6 +959,38 @@ END;
 $BODY$;
 
 
+-- insert_prepared_instance_mutation.sql:
+CREATE OR REPLACE FUNCTION storage.insert_prepared_instance_mutation(
+    _id UUID,
+    _instance UUID,
+    _baseinstanceversion INT,
+    _baseprocessstateversion INT,
+    _preparedby TEXT,
+    _plan JSONB,
+    _expires TIMESTAMPTZ)
+    RETURNS void
+    LANGUAGE plpgsql
+AS $BODY$
+BEGIN
+    INSERT INTO storage.instance_mutation_prepared
+        (id, instance, base_instance_version, base_process_state_version, prepared_by, plan, expires)
+    VALUES
+        (_id, _instance, _baseinstanceversion, _baseprocessstateversion, _preparedby, _plan, _expires);
+
+    -- Expired prepared mutations are swept a batch at a time as new ones are prepared; their staged
+    -- blobs stay detached and go with orphan blob cleanup.
+    DELETE FROM storage.instance_mutation_prepared expired
+    WHERE expired.id IN (
+        SELECT candidate.id
+        FROM storage.instance_mutation_prepared candidate
+        WHERE candidate.expires < clock_timestamp()
+        ORDER BY candidate.expires
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED);
+END;
+$BODY$;
+
+
 -- inserta1migrationstate.sql:
 CREATE OR REPLACE PROCEDURE storage.inserta1migrationstate (_a1archiveReference BIGINT)
     LANGUAGE 'plpgsql'
@@ -1260,6 +1338,34 @@ BEGIN
             i.caller_result
         FROM storage.instance_mutation_idempotency i
         WHERE i.idempotency_key = _idempotencykey;
+END;
+$BODY$;
+
+
+-- read_prepared_instance_mutation.sql:
+CREATE OR REPLACE FUNCTION storage.read_prepared_instance_mutation(
+    _id UUID,
+    _instance UUID)
+    RETURNS TABLE (
+        baseinstanceversion INT,
+        baseprocessstateversion INT,
+        preparedby TEXT,
+        plan JSONB,
+        expires TIMESTAMPTZ
+    )
+    LANGUAGE plpgsql
+AS $BODY$
+BEGIN
+    RETURN QUERY
+        SELECT
+            prepared.base_instance_version,
+            prepared.base_process_state_version,
+            prepared.prepared_by,
+            prepared.plan,
+            prepared.expires
+        FROM storage.instance_mutation_prepared prepared
+        WHERE prepared.id = _id
+            AND prepared.instance = _instance;
 END;
 $BODY$;
 
