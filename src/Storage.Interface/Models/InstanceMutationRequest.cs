@@ -85,25 +85,30 @@ public class InstanceMutationRequest
     public string CallerResult { get; set; }
 
     /// <summary>
-    /// Optional sign of data elements, which Storage stores as the sign endpoint does, hashing each listed data
-    /// element as this mutation leaves it. Only the app that owns the instance can send it, it needs
-    /// <c>If-Instance-Version-Match</c>, it cannot be combined with <c>processState.state</c> or
-    /// <c>deleteInstance</c>, and <c>createdDataElementIds</c> does not list the sign document.
+    /// Optional commit of a mutation that the prepare endpoint prepared. Only the app that owns the instance can
+    /// commit, and the mutation can carry nothing else but <see cref="ExpectedProcessStatus"/>.
     /// </summary>
-    [JsonProperty(PropertyName = "sign")]
-    public InstanceMutationSignRequest Sign { get; set; }
+    [JsonProperty(PropertyName = "commitPrepared")]
+    public InstanceMutationCommitPrepared CommitPrepared { get; set; }
 }
 
 /// <summary>
-/// Sign operation inside an instance mutation request.
+/// Commit of a prepared mutation inside an instance mutation request.
 /// </summary>
-public class InstanceMutationSignRequest : SignRequest
+public class InstanceMutationCommitPrepared
 {
     /// <summary>
-    /// Required. The user the <c>Signed</c> instance event names, as the app records the users of its other events.
+    /// Id of the prepared mutation.
     /// </summary>
-    [JsonProperty(PropertyName = "signedBy")]
-    public PlatformUser SignedBy { get; set; }
+    [JsonProperty(PropertyName = "id")]
+    public Guid Id { get; set; }
+
+    /// <summary>
+    /// Optional new process status, such as the processing claim. The instance keeps its current process with this
+    /// status, so the commit cannot change the task.
+    /// </summary>
+    [JsonProperty(PropertyName = "processStatus")]
+    public ProcessStatus? ProcessStatus { get; set; }
 }
 
 /// <summary>
