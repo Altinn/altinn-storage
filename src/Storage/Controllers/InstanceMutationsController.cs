@@ -233,14 +233,13 @@ public class InstanceMutationsController(
             e => e
         );
 
-        ActionResult<InstanceMutationResponse> replayResponse =
-            await TryBuildReplayMutationResponse(
-                instance,
-                preconditions,
-                idempotencyKey,
-                isReplayLookup,
-                cancellationToken
-            );
+        ActionResult<InstanceMutationResponse> replayResponse = await TryReplayMutation(
+            instance,
+            preconditions,
+            idempotencyKey,
+            isReplayLookup,
+            cancellationToken
+        );
         if (replayResponse is not null)
         {
             return replayResponse;
@@ -296,37 +295,40 @@ public class InstanceMutationsController(
 
         if (mutationRequest.DeleteInstance is not null)
         {
-            instance.Status ??= new InstanceStatus();
-            if (InstanceHelper.IsPreventedFromDeletion(instance.Status, application))
+            if (
+                InstanceHelper.IsPreventedFromDeletion(
+                    instance.Status ?? new InstanceStatus(),
+                    application
+                )
+            )
             {
                 return Problem(AuthorizationProblems.DeletionPrevented());
             }
         }
 
-        (AppliedMutationWork appliedMutation, ProblemDetails mutationProblem) =
-            await PrepareAndApplyMutation(
-                mutationRequest,
-                multipartReader,
-                instance,
-                existingDataElementsById,
-                application,
-                preconditions,
-                snapshotVersions.ProcessStateVersion,
-                idempotencyKey,
-                cancellationToken
-            );
+        (AppliedMutation appliedMutation, ProblemDetails mutationProblem) = await ApplyMutation(
+            mutationRequest,
+            multipartReader,
+            instance,
+            existingDataElementsById,
+            application,
+            preconditions,
+            snapshotVersions.ProcessStateVersion,
+            idempotencyKey,
+            cancellationToken
+        );
         if (mutationProblem is not null)
         {
             return Problem(mutationProblem);
         }
 
-        PreparedMutationWork preparedWork = appliedMutation.PreparedWork;
+        PreparedMutation preparedMutation = appliedMutation.PreparedMutation;
         InstanceMutationApplyResult applyResult = appliedMutation.ApplyResult;
         InstanceInternal updatedInstanceInternal = applyResult.Instance;
 
         await RunCommittedMutationSideEffects(
             applyResult,
-            preparedWork,
+            preparedMutation,
             updatedInstanceInternal,
             application
         );
@@ -339,7 +341,7 @@ public class InstanceMutationsController(
         );
     }
 
-    private async Task<ActionResult<InstanceMutationResponse>> TryBuildReplayMutationResponse(
+    private async Task<ActionResult<InstanceMutationResponse>> TryReplayMutation(
         InstanceInternal snapshot,
         VersionPreconditions preconditions,
         Guid? idempotencyKey,
@@ -391,7 +393,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private static ProblemDetails ValidateMutationInstanceEvents(
+    private static ProblemDetails ValidateAndInitializeInstanceEvents(
         InstanceMutationRequest mutationRequest,
         int instanceOwnerPartyId,
         Guid instanceGuid
@@ -424,6 +426,8 @@ public class InstanceMutationsController(
                 );
             }
 
+            instanceEvent.Id ??= Guid.NewGuid();
+            instanceEvent.InstanceId ??= $"{instanceOwnerPartyId}/{instanceGuid}";
             instanceEvent.Created ??= DateTime.UtcNow;
         }
 
@@ -595,10 +599,7 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<(
-        AppliedMutationWork Result,
-        ProblemDetails Problem
-    )> PrepareAndApplyMutation(
+    private async Task<(AppliedMutation Result, ProblemDetails Problem)> ApplyMutation(
         InstanceMutationRequest mutationRequest,
         MultipartReader multipartReader,
         InstanceInternal instance,
@@ -610,8 +611,7 @@ public class InstanceMutationsController(
         CancellationToken cancellationToken
     )
     {
-        ValidatedMutationPlan plan = new();
-        BlobStagingScope blobStaging = new();
+        List<StagedBlob> stagedBlobs = [];
         bool applyAttempted = false;
 
         try
@@ -632,23 +632,26 @@ public class InstanceMutationsController(
                 return (null, taskBindingProblem);
             }
 
-            ProblemDetails validationProblem = await ValidateMutationPlan(
-                mutationRequest,
-                multipartReader,
-                existingDataElementsById,
-                instance,
-                application,
-                plan,
-                cancellationToken
-            );
+            (DataElementMutationPlan plan, ProblemDetails validationProblem) =
+                BuildDataElementMutationPlan(
+                    mutationRequest,
+                    multipartReader,
+                    existingDataElementsById,
+                    application
+                );
             if (validationProblem is not null)
             {
                 return (null, validationProblem);
             }
 
-            MutationInstanceUpdates mutationUpdates = BuildMutationInstanceUpdates(
+            NormalizeEmptyValuesAsRemovals(mutationRequest.PresentationTexts);
+            NormalizeEmptyValuesAsRemovals(mutationRequest.DataValues);
+
+            InstanceMutationStamp stamp = new(DateTime.UtcNow, User.GetUserOrOrgNo());
+            InstanceChangesAndEvents instanceChangesAndEvents = BuildInstanceChangesAndEvents(
                 mutationRequest,
-                instance
+                instance,
+                stamp
             );
 
             Dictionary<string, StagedFileContent> stagedByPartName = new(StringComparer.Ordinal);
@@ -660,20 +663,21 @@ public class InstanceMutationsController(
                     plan,
                     instance,
                     application,
-                    blobStaging,
+                    stagedBlobs,
                     cancellationToken
                 );
                 if (streamingProblem is not null)
                 {
-                    await CleanupStagedBlobs(blobStaging);
+                    await CleanupStagedBlobs(stagedBlobs);
                     return (null, streamingProblem);
                 }
             }
 
-            PreparedMutationWork preparedWork = PrepareMutationWork(
+            PreparedMutation preparedMutation = AssembleMutation(
                 plan,
                 instance,
-                mutationUpdates,
+                instanceChangesAndEvents,
+                stamp,
                 preconditions,
                 snapshotProcessStateVersion,
                 idempotencyKey,
@@ -685,25 +689,25 @@ public class InstanceMutationsController(
             InstanceMutationApplyResult applyResult = await instanceMutationRepository.Apply(
                 instance.Id,
                 instance.InternalId,
-                preparedWork.Commit,
+                preparedMutation.Commit,
                 cancellationToken
             );
 
             if (applyResult.Replayed)
             {
-                await CleanupStagedBlobs(blobStaging);
+                await CleanupStagedBlobs(stagedBlobs);
             }
 
-            return (new AppliedMutationWork(preparedWork, applyResult), null);
+            return (new AppliedMutation(preparedMutation, applyResult), null);
         }
         catch (StorageVersionMismatchException exception)
         {
-            await CleanupStagedBlobs(blobStaging);
+            await CleanupStagedBlobs(stagedBlobs);
             return (null, VersionPreconditionHelper.VersionMismatch(Response, exception));
         }
         catch (DataElementBlobVersionMismatchException exception)
         {
-            await CleanupStagedBlobs(blobStaging);
+            await CleanupStagedBlobs(stagedBlobs);
             VersionPreconditionHelper.WriteVersionResponseHeaders(
                 Response,
                 exception.CurrentInstanceVersion,
@@ -714,119 +718,99 @@ public class InstanceMutationsController(
         }
         catch (ProcessStatusConflictException exception)
         {
-            await CleanupStagedBlobs(blobStaging);
+            await CleanupStagedBlobs(stagedBlobs);
             return (null, InstanceProblems.ProcessStatusConflict(exception));
         }
         catch (RepositoryException exception) when (exception.StatusCodeSuggestion.HasValue)
         {
-            await CleanupStagedBlobs(blobStaging);
+            await CleanupStagedBlobs(stagedBlobs);
             return (null, InstanceProblems.Repository(exception));
         }
         catch (Exception exception)
         {
             if (!applyAttempted || DataService.IndicatesDefiniteRollback(exception))
             {
-                await CleanupStagedBlobs(blobStaging);
+                await CleanupStagedBlobs(stagedBlobs);
             }
 
             throw;
         }
     }
 
-    private async Task<ProblemDetails> ValidateMutationPlan(
+    private static (
+        DataElementMutationPlan Plan,
+        ProblemDetails Problem
+    ) BuildDataElementMutationPlan(
         InstanceMutationRequest mutationRequest,
         MultipartReader multipartReader,
         Dictionary<Guid, DataElementInternal> existingDataElementsById,
-        InstanceInternal instance,
-        Application application,
-        ValidatedMutationPlan plan,
-        CancellationToken cancellationToken
+        Application application
     )
     {
-        ProblemDetails duplicateDataElementIdProblem = ValidateDuplicateDataElementMutationIds(
+        DataElementMutationPlan plan = new();
+        ProblemDetails duplicateDataElementIdProblem = ValidateUniqueDataElementIds(
             mutationRequest
         );
         if (duplicateDataElementIdProblem is not null)
         {
-            return duplicateDataElementIdProblem;
+            return (null, duplicateDataElementIdProblem);
         }
 
-        ProblemDetails validationProblem = await ValidateCreateDataElements(
+        ProblemDetails validationProblem = PlanDataElementCreations(
             mutationRequest,
-            instance,
             application,
-            plan,
-            cancellationToken
+            plan
         );
         if (validationProblem is not null)
         {
-            return validationProblem;
+            return (null, validationProblem);
         }
 
-        validationProblem = await ValidateUpdateDataElements(
+        validationProblem = PlanDataElementUpdates(
             mutationRequest,
             existingDataElementsById,
-            instance,
             application,
-            plan,
-            cancellationToken
+            plan
         );
         if (validationProblem is not null)
         {
-            return validationProblem;
+            return (null, validationProblem);
         }
 
         if (multipartReader is null && plan.ExpectedFileParts.Count > 0)
         {
-            return InvalidMutationRequest("File parts require a multipart/form-data request.");
-        }
-
-        validationProblem = await ValidateDeleteDataElements(
-            mutationRequest,
-            existingDataElementsById,
-            instance,
-            application,
-            plan,
-            cancellationToken
-        );
-        if (validationProblem is not null)
-        {
-            return validationProblem;
-        }
-
-        return null;
-    }
-
-    private static ProblemDetails ValidateDuplicateDataElementMutationIds(
-        InstanceMutationRequest mutationRequest
-    )
-    {
-        if (
-            TryFindDuplicateDataElementId(
-                (
-                    mutationRequest.UpdateDataElements?.Select(update => update.DataElementId) ?? []
-                ).Concat(
-                    mutationRequest.DeleteDataElements?.Select(delete => delete.DataElementId) ?? []
-                ),
-                out Guid duplicateDataElementId
-            )
-        )
-        {
-            return InvalidMutationRequest(
-                $"dataElementId '{duplicateDataElementId}' is referenced by more than one operation."
+            return (
+                null,
+                InvalidMutationRequest("File parts require a multipart/form-data request.")
             );
         }
 
-        return null;
+        validationProblem = PlanDataElementDeletions(
+            mutationRequest,
+            existingDataElementsById,
+            application,
+            plan
+        );
+        if (validationProblem is not null)
+        {
+            return (null, validationProblem);
+        }
+
+        return (plan, null);
     }
 
-    private static bool TryFindDuplicateDataElementId(
-        IEnumerable<Guid> dataElementIds,
-        out Guid duplicateDataElementId
+    private static ProblemDetails ValidateUniqueDataElementIds(
+        InstanceMutationRequest mutationRequest
     )
     {
         HashSet<Guid> seen = [];
-        foreach (Guid dataElementId in dataElementIds ?? [])
+        foreach (
+            Guid dataElementId in (
+                mutationRequest.UpdateDataElements?.Select(update => update.DataElementId) ?? []
+            ).Concat(
+                mutationRequest.DeleteDataElements?.Select(delete => delete.DataElementId) ?? []
+            )
+        )
         {
             if (dataElementId == Guid.Empty)
             {
@@ -835,67 +819,46 @@ public class InstanceMutationsController(
 
             if (!seen.Add(dataElementId))
             {
-                duplicateDataElementId = dataElementId;
-                return true;
+                return InvalidMutationRequest(
+                    $"dataElementId '{dataElementId}' is referenced by more than one operation."
+                );
             }
         }
 
-        duplicateDataElementId = Guid.Empty;
-        return false;
+        return null;
     }
 
-    private MutationInstanceUpdates BuildMutationInstanceUpdates(
+    private InstanceChangesAndEvents BuildInstanceChangesAndEvents(
         InstanceMutationRequest mutationRequest,
-        InstanceInternal instance
+        InstanceInternal instance,
+        InstanceMutationStamp stamp
     )
     {
-        NormalizeEmptyValuesAsRemovals(mutationRequest.PresentationTexts);
-        NormalizeEmptyValuesAsRemovals(mutationRequest.DataValues);
-
-        List<string> instanceUpdateProperties = [];
-        if (mutationRequest.PresentationTexts?.Count > 0)
-        {
-            instanceUpdateProperties.Add(nameof(InstanceInternal.PresentationTexts));
-        }
-
-        if (mutationRequest.DataValues?.Count > 0)
-        {
-            instanceUpdateProperties.Add(nameof(InstanceInternal.DataValues));
-        }
-
         ProcessState processState = mutationRequest.ProcessState?.State;
+        ProcessState processStateForEvents = processState ?? instance.Process;
         List<InstanceEvent> instanceEvents = [.. mutationRequest.ProcessState?.Events ?? []];
-        if (processState is not null)
-        {
-            instanceUpdateProperties.Add(nameof(InstanceInternal.Process));
-        }
 
-        InstanceStatus instanceStatus = null;
-        DateTime lastChanged = DateTime.UtcNow;
-        string lastChangedBy = User.GetUserOrOrgNo();
+        InstanceMutationStatusChanges statusChanges = null;
         if (mutationRequest.DeleteInstance is not null)
         {
-            instanceStatus = BuildHardDeleteStatus(instance.Status, lastChanged);
-            instanceUpdateProperties.Add(nameof(InstanceInternal.Status));
-            instanceUpdateProperties.Add(nameof(InstanceStatus.IsSoftDeleted));
-            instanceUpdateProperties.Add(nameof(InstanceStatus.SoftDeleted));
-            instanceUpdateProperties.Add(nameof(InstanceStatus.IsHardDeleted));
-            instanceUpdateProperties.Add(nameof(InstanceStatus.HardDeleted));
+            statusChanges = new InstanceMutationStatusChanges
+            {
+                IsHardDeleted = true,
+                IsSoftDeleted = true,
+                HardDeleted = Change<DateTime?>.Set(stamp.LastChanged),
+                SoftDeleted = Change<DateTime?>.Set(
+                    instance.Status?.SoftDeleted ?? stamp.LastChanged
+                ),
+            };
         }
 
-        // Archiving instance if process was ended
         if (instance.Process?.Ended is null && processState?.Ended is not null)
         {
-            instanceStatus ??= instance.Status ?? new InstanceStatus();
-            instanceStatus.IsArchived = true;
-            instanceStatus.Archived = processState.Ended;
-            if (!instanceUpdateProperties.Contains(nameof(InstanceInternal.Status)))
+            statusChanges = (statusChanges ?? new InstanceMutationStatusChanges()) with
             {
-                instanceUpdateProperties.Add(nameof(InstanceInternal.Status));
-            }
-
-            instanceUpdateProperties.Add(nameof(InstanceStatus.IsArchived));
-            instanceUpdateProperties.Add(nameof(InstanceStatus.Archived));
+                IsArchived = true,
+                Archived = Change<DateTime?>.Set(processState.Ended),
+            };
         }
 
         List<CompleteConfirmation> addedCompleteConfirmations = null;
@@ -906,74 +869,78 @@ public class InstanceMutationsController(
                 new CompleteConfirmation
                 {
                     StakeholderId = User.GetOrg(),
-                    ConfirmedOn = lastChanged,
+                    ConfirmedOn = stamp.LastChanged,
                 },
             ];
-            instanceUpdateProperties.Add(nameof(InstanceInternal.CompleteConfirmations));
         }
 
         if (mutationRequest.Substatus is not null)
         {
-            instanceStatus ??= new InstanceStatus();
-            instanceStatus.Substatus = mutationRequest.Substatus;
-            instanceUpdateProperties.Add(nameof(InstanceStatus.Substatus));
+            statusChanges = (statusChanges ?? new InstanceMutationStatusChanges()) with
+            {
+                Substatus = mutationRequest.Substatus,
+            };
         }
 
-        InstanceInternal instanceUpdates = new()
+        InstanceMutationChanges changes = null;
+        if (
+            processState is not null
+            || statusChanges is not null
+            || addedCompleteConfirmations is not null
+            || mutationRequest.PresentationTexts?.Count > 0
+            || mutationRequest.DataValues?.Count > 0
+        )
         {
-            Id = instance.Id,
-            InstanceOwner = instance.InstanceOwner,
-            Org = instance.Org,
-            AppId = instance.AppId,
-            Created = instance.Created,
-            Process = processState ?? instance.Process,
-            Status = instanceStatus,
-            CompleteConfirmations = addedCompleteConfirmations,
-            LastChanged = lastChanged,
-            LastChangedBy = lastChangedBy,
-            PresentationTexts = mutationRequest.PresentationTexts,
-            DataValues = mutationRequest.DataValues,
-        };
+            changes = new InstanceMutationChanges
+            {
+                Process = processState,
+                Status = statusChanges,
+                CompleteConfirmations = addedCompleteConfirmations,
+                PresentationTexts =
+                    mutationRequest.PresentationTexts?.Count > 0
+                        ? mutationRequest.PresentationTexts
+                        : null,
+                DataValues =
+                    mutationRequest.DataValues?.Count > 0 ? mutationRequest.DataValues : null,
+            };
+        }
 
         if (mutationRequest.DeleteInstance is not null)
         {
-            instanceEvents.Add(
-                instanceEventService.BuildInstanceEvent(InstanceEventType.Deleted, instanceUpdates)
+            InstanceEvent deletedEvent = instanceEventService.BuildInstanceEvent(
+                InstanceEventType.Deleted,
+                instance
             );
+            deletedEvent.ProcessInfo = processStateForEvents;
+            instanceEvents.Add(deletedEvent);
         }
 
         if (addedCompleteConfirmations is not null)
         {
-            instanceEvents.Add(
-                instanceEventService.BuildInstanceEvent(
-                    InstanceEventType.ConfirmedComplete,
-                    instanceUpdates
-                )
+            InstanceEvent confirmedEvent = instanceEventService.BuildInstanceEvent(
+                InstanceEventType.ConfirmedComplete,
+                instance
             );
+            confirmedEvent.ProcessInfo = processStateForEvents;
+            instanceEvents.Add(confirmedEvent);
         }
 
         if (mutationRequest.Substatus is not null)
         {
-            instanceEvents.Add(
-                instanceEventService.BuildInstanceEvent(
-                    InstanceEventType.SubstatusUpdated,
-                    instanceUpdates
-                )
+            InstanceEvent substatusEvent = instanceEventService.BuildInstanceEvent(
+                InstanceEventType.SubstatusUpdated,
+                instance
             );
+            substatusEvent.ProcessInfo = processStateForEvents;
+            instanceEvents.Add(substatusEvent);
         }
 
-        return new MutationInstanceUpdates(
-            instanceUpdates,
-            instanceUpdateProperties,
-            lastChanged,
-            lastChangedBy,
-            instanceEvents
-        );
+        return new InstanceChangesAndEvents(changes, processStateForEvents, instanceEvents);
     }
 
     private async Task RunCommittedMutationSideEffects(
         InstanceMutationApplyResult applyResult,
-        PreparedMutationWork preparedWork,
+        PreparedMutation preparedMutation,
         InstanceInternal updatedInstanceInternal,
         Application application
     )
@@ -983,7 +950,7 @@ public class InstanceMutationsController(
             return;
         }
 
-        foreach (FileScanCandidate fileScanCandidate in preparedWork.FileScanCandidates)
+        foreach (FileScanCandidate fileScanCandidate in preparedMutation.FileScanCandidates)
         {
             await dataService.StartFileScan(
                 updatedInstanceInternal,
@@ -997,7 +964,7 @@ public class InstanceMutationsController(
 
         // Preserve versioned blobs for workflow retries; orphan cleanup reclaims them after its grace period.
         foreach (
-            DataElementInternal dataElementInternal in preparedWork.PostCommitBlobCleanupDataElements
+            DataElementInternal dataElementInternal in preparedMutation.DataElementsForBlobCleanup
         )
         {
             await dataService.DeleteLegacyDataElementBlob(
@@ -1008,12 +975,10 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task<ProblemDetails> ValidateCreateDataElements(
+    private static ProblemDetails PlanDataElementCreations(
         InstanceMutationRequest mutationRequest,
-        InstanceInternal instance,
         Application application,
-        ValidatedMutationPlan plan,
-        CancellationToken cancellationToken
+        DataElementMutationPlan plan
     )
     {
         foreach (
@@ -1053,72 +1018,18 @@ public class InstanceMutationsController(
             }
 
             plan.CreateDataElements.Add(
-                new PlannedCreateDataElement(create, dataElementId, dataType)
+                new PlannedDataElementCreation(create, dataElementId, dataType)
             );
         }
 
         return null;
     }
 
-    private void BuildCreatedDataElements(
-        ValidatedMutationPlan plan,
-        IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
-        InstanceInternal instance,
-        DateTime lastChanged,
-        string lastChangedBy,
-        PreparedMutationWorkBuilder work
-    )
-    {
-        if (plan.CreateDataElements.Count == 0)
-        {
-            return;
-        }
-
-        foreach (PlannedCreateDataElement plannedCreate in plan.CreateDataElements)
-        {
-            InstanceMutationCreateDataElement create = plannedCreate.Create;
-            if (!stagedByPartName.TryGetValue(create.ContentPartName, out StagedFileContent staged))
-            {
-                throw new InvalidOperationException(
-                    $"Invariant violation: expected staged content for part '{create.ContentPartName}' but none was found."
-                );
-            }
-
-            DataElementInternal dataElement = new()
-            {
-                Id = plannedCreate.DataElementId,
-                InstanceGuid = instance.Id,
-                DataType = create.DataType,
-                ContentType = FirstNonEmpty(create.ContentType, staged.ContentType),
-                CreatedBy = lastChangedBy,
-                Created = lastChanged,
-                Filename = FirstNonEmpty(create.Filename, staged.FileName),
-                Size = staged.Size,
-                Refs = create.Refs,
-                BlobStoragePath = staged.BlobStoragePath,
-                FileScanResult = plannedCreate.DataType.EnableFileScan
-                    ? FileScanResult.Pending
-                    : FileScanResult.NotApplicable,
-                Locked = create.Locked ?? false,
-                IsRead = User.GetOrg() != instance.Org,
-                References = CreateGeneratedFromTaskReferences(create.GeneratedFromTask),
-                Metadata = create.Metadata,
-                UserDefinedMetadata = create.UserDefinedMetadata,
-                Tags = create.Tags,
-                BlobVersionId = staged.BlobVersionId,
-            };
-
-            work.AddCreatedDataElement(dataElement, plannedCreate.DataType, staged.BlobTimestamp);
-        }
-    }
-
-    private async Task<ProblemDetails> ValidateUpdateDataElements(
+    private static ProblemDetails PlanDataElementUpdates(
         InstanceMutationRequest mutationRequest,
         Dictionary<Guid, DataElementInternal> existingDataElements,
-        InstanceInternal instance,
         Application application,
-        ValidatedMutationPlan plan,
-        CancellationToken cancellationToken
+        DataElementMutationPlan plan
     )
     {
         foreach (
@@ -1140,8 +1051,8 @@ public class InstanceMutationsController(
                 return InstanceProblems.DataElementNotFound(update.DataElementId);
             }
 
-            (string expectedCurrentBlobVersion, ProblemDetails blobVersionProblem) =
-                TryNormalizeExpectedCurrentBlobVersion(update.ExpectedCurrentBlobVersion);
+            (Guid? expectedCurrentBlobVersion, ProblemDetails blobVersionProblem) =
+                TryParseExpectedBlobVersion(update.ExpectedCurrentBlobVersion);
             if (blobVersionProblem is not null)
             {
                 return blobVersionProblem;
@@ -1156,14 +1067,13 @@ public class InstanceMutationsController(
                 return dataTypeProblem;
             }
 
-            Dictionary<string, object> propertyList = BuildMetadataPropertyList(update);
+            InstanceMutationDataElementChanges changes = BuildMetadataChanges(update);
             bool hasContentUpdate = !string.IsNullOrWhiteSpace(update.ContentPartName);
             if (hasContentUpdate)
             {
-                ProblemDetails contentProblem = PlanUpdateContent(update, dataElement, dataType);
-                if (contentProblem is not null)
+                if (dataElement.Locked && !dataType.IsTaskBound())
                 {
-                    return contentProblem;
+                    return InstanceProblems.DataElementLocked(update.DataElementId);
                 }
 
                 if (
@@ -1179,7 +1089,7 @@ public class InstanceMutationsController(
                 }
             }
 
-            if (propertyList.Count == 0 && !hasContentUpdate)
+            if (!hasContentUpdate && changes.IsEmpty)
             {
                 return InvalidMutationRequest(
                     $"No metadata or content changes were supplied for data element {update.DataElementId}."
@@ -1187,11 +1097,11 @@ public class InstanceMutationsController(
             }
 
             plan.UpdateDataElements.Add(
-                new PlannedUpdateDataElement(
+                new PlannedDataElementUpdate(
                     update,
                     dataElement,
                     dataType,
-                    propertyList,
+                    changes,
                     expectedCurrentBlobVersion,
                     hasContentUpdate
                 )
@@ -1201,51 +1111,11 @@ public class InstanceMutationsController(
         return null;
     }
 
-    private static ProblemDetails PlanUpdateContent(
-        InstanceMutationUpdateDataElement update,
-        DataElementInternal dataElement,
-        DataType dataType
-    )
-    {
-        if (dataElement.Locked && !dataType.IsTaskBound())
-        {
-            return InstanceProblems.DataElementLocked(update.DataElementId);
-        }
-
-        return null;
-    }
-
-    private void BuildUpdatedDataElements(
-        ValidatedMutationPlan plan,
-        InstanceInternal instance,
-        IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
-        PreparedMutationWorkBuilder work
-    )
-    {
-        foreach (PlannedUpdateDataElement plannedUpdate in plan.UpdateDataElements)
-        {
-            if (plannedUpdate.HasContentUpdate)
-            {
-                BuildUpdatedContent(plannedUpdate, stagedByPartName, instance, work);
-            }
-
-            work.AddUpdatedDataElement(
-                new InstanceMutationDataElementUpdate(
-                    plannedUpdate.Update.DataElementId,
-                    plannedUpdate.PropertyList,
-                    plannedUpdate.ExpectedCurrentBlobVersion,
-                    IgnoreLock: plannedUpdate.DataType.IsTaskBound()
-                        || (!plannedUpdate.HasContentUpdate && plannedUpdate.Update.Locked == false)
-                )
-            );
-        }
-    }
-
-    private void BuildUpdatedContent(
-        PlannedUpdateDataElement plannedUpdate,
+    private void AddDataElementContentUpdate(
+        PlannedDataElementUpdate plannedUpdate,
         IReadOnlyDictionary<string, StagedFileContent> stagedByPartName,
         InstanceInternal instance,
-        PreparedMutationWorkBuilder work
+        PreparedMutationBuilder builder
     )
     {
         InstanceMutationUpdateDataElement update = plannedUpdate.Update;
@@ -1257,39 +1127,51 @@ public class InstanceMutationsController(
             );
         }
 
-        Dictionary<string, object> propertyList = plannedUpdate.PropertyList;
-        propertyList["/contentType"] = FirstNonEmpty(update.ContentType, staged.ContentType);
-        propertyList["/filename"] = FirstNonEmpty(update.Filename, staged.FileName);
-        propertyList["/refs"] = update.Refs;
-        propertyList["/references"] = CreateGeneratedFromTaskReferences(update.GeneratedFromTask);
-        propertyList["/size"] = staged.Size;
-        propertyList["/blobStoragePath"] = staged.BlobStoragePath;
-        propertyList["/currentBlobVersion"] = staged.BlobVersionId;
-        propertyList["/fileScanResult"] = plannedUpdate.DataType.EnableFileScan
+        string contentType = FirstNonEmpty(update.ContentType, staged.ContentType);
+        string filename = FirstNonEmpty(update.Filename, staged.FileName);
+        FileScanResult fileScanResult = plannedUpdate.DataType.EnableFileScan
             ? FileScanResult.Pending
             : FileScanResult.NotApplicable;
-
-        if (User.GetOrg() == instance.Org)
+        InstanceMutationDataElementChanges changes = plannedUpdate.Changes with
         {
-            propertyList["/isRead"] = false;
-        }
+            ContentType = Change<string>.Set(contentType),
+            Filename = Change<string>.Set(filename),
+            Refs = Change<IReadOnlyList<Guid>>.Set(update.Refs),
+            References = Change<IReadOnlyList<Reference>>.Set(
+                CreateGeneratedFromTaskReferences(update.GeneratedFromTask)
+            ),
+            Size = staged.Size,
+            BlobStoragePath = Change<string>.Set(staged.BlobStoragePath),
+            FileScanResult = fileScanResult,
+            IsRead = User.GetOrg() == instance.Org ? false : null,
+        };
 
         DataElementInternal scanElement = CloneDataElementForScan(
             dataElement,
-            propertyList,
-            staged.BlobStoragePath
+            staged,
+            contentType,
+            filename,
+            fileScanResult
         );
-        scanElement.BlobVersionId = staged.BlobVersionId;
-        work.AddUpdatedContent(scanElement, plannedUpdate.DataType, staged.BlobTimestamp);
+        builder.AddDataElementContentUpdate(
+            new DataElementUpdate(
+                update.DataElementId,
+                changes,
+                plannedUpdate.ExpectedCurrentBlobVersion,
+                IgnoreLock: plannedUpdate.DataType.IsTaskBound(),
+                NewBlobVersion: BlobVersionId.Decode(staged.BlobVersionId)
+            ),
+            scanElement,
+            plannedUpdate.DataType,
+            staged.BlobTimestamp
+        );
     }
 
-    private async Task<ProblemDetails> ValidateDeleteDataElements(
+    private static ProblemDetails PlanDataElementDeletions(
         InstanceMutationRequest mutationRequest,
         Dictionary<Guid, DataElementInternal> existingDataElements,
-        InstanceInternal instance,
         Application application,
-        ValidatedMutationPlan plan,
-        CancellationToken cancellationToken
+        DataElementMutationPlan plan
     )
     {
         foreach (
@@ -1320,16 +1202,17 @@ public class InstanceMutationsController(
                 return dataTypeProblem;
             }
 
-            plan.DeleteDataElements.Add(new PlannedDeleteDataElement(dataElement));
+            plan.DeleteDataElements.Add(new PlannedDataElementDeletion(dataElement));
         }
 
         return null;
     }
 
-    private PreparedMutationWork PrepareMutationWork(
-        ValidatedMutationPlan plan,
+    private PreparedMutation AssembleMutation(
+        DataElementMutationPlan plan,
         InstanceInternal instance,
-        MutationInstanceUpdates mutationUpdates,
+        InstanceChangesAndEvents instanceChangesAndEvents,
+        InstanceMutationStamp stamp,
         VersionPreconditions preconditions,
         int snapshotProcessStateVersion,
         Guid? idempotencyKey,
@@ -1337,39 +1220,92 @@ public class InstanceMutationsController(
         IReadOnlyDictionary<string, StagedFileContent> stagedByPartName
     )
     {
-        PreparedMutationWorkBuilder work = new();
-
-        BuildCreatedDataElements(
-            plan,
-            stagedByPartName,
-            instance,
-            mutationUpdates.LastChanged,
-            mutationUpdates.LastChangedBy,
-            work
-        );
-        BuildUpdatedDataElements(plan, instance, stagedByPartName, work);
-
-        foreach (PlannedDeleteDataElement plannedDelete in plan.DeleteDataElements)
-        {
-            DataElementInternal dataElement = plannedDelete.ExistingDataElement;
-            dataElement.LastChanged = mutationUpdates.LastChanged;
-            dataElement.LastChangedBy = mutationUpdates.LastChangedBy;
-            work.AddDeletedDataElement(plannedDelete.ExistingDataElement);
-        }
-
-        return work.Build(
-            mutationUpdates,
+        PreparedMutationBuilder builder = new(
+            instanceChangesAndEvents,
+            stamp,
             preconditions,
             snapshotProcessStateVersion,
             idempotencyKey,
             callerResult,
             (eventType, dataElement) =>
-                instanceEventService.BuildInstanceEvent(
+            {
+                InstanceEvent instanceEvent = instanceEventService.BuildInstanceEvent(
                     eventType,
-                    mutationUpdates.InstanceUpdates,
+                    instance,
                     dataElement
-                )
+                );
+                instanceEvent.ProcessInfo = instanceChangesAndEvents.ProcessStateForEvents;
+                return instanceEvent;
+            }
         );
+
+        foreach (PlannedDataElementCreation plannedCreate in plan.CreateDataElements)
+        {
+            InstanceMutationCreateDataElement create = plannedCreate.Create;
+            if (!stagedByPartName.TryGetValue(create.ContentPartName, out StagedFileContent staged))
+            {
+                throw new InvalidOperationException(
+                    $"Invariant violation: expected staged content for part '{create.ContentPartName}' but none was found."
+                );
+            }
+
+            DataElementInternal dataElement = new()
+            {
+                Id = plannedCreate.DataElementId,
+                InstanceGuid = instance.Id,
+                DataType = create.DataType,
+                ContentType = FirstNonEmpty(create.ContentType, staged.ContentType),
+                CreatedBy = stamp.LastChangedBy,
+                Created = stamp.LastChanged,
+                Filename = FirstNonEmpty(create.Filename, staged.FileName),
+                Size = staged.Size,
+                Refs = create.Refs,
+                BlobStoragePath = staged.BlobStoragePath,
+                FileScanResult = plannedCreate.DataType.EnableFileScan
+                    ? FileScanResult.Pending
+                    : FileScanResult.NotApplicable,
+                Locked = create.Locked ?? false,
+                IsRead = User.GetOrg() != instance.Org,
+                References = CreateGeneratedFromTaskReferences(create.GeneratedFromTask),
+                Metadata = create.Metadata,
+                UserDefinedMetadata = create.UserDefinedMetadata,
+                Tags = create.Tags,
+                BlobVersionId = staged.BlobVersionId,
+            };
+
+            builder.AddDataElementCreation(
+                dataElement,
+                plannedCreate.DataType,
+                staged.BlobTimestamp
+            );
+        }
+
+        foreach (PlannedDataElementUpdate plannedUpdate in plan.UpdateDataElements)
+        {
+            if (plannedUpdate.HasContentUpdate)
+            {
+                AddDataElementContentUpdate(plannedUpdate, stagedByPartName, instance, builder);
+            }
+            else
+            {
+                builder.AddDataElementMetadataUpdate(
+                    new DataElementUpdate(
+                        plannedUpdate.Update.DataElementId,
+                        plannedUpdate.Changes,
+                        plannedUpdate.ExpectedCurrentBlobVersion,
+                        IgnoreLock: plannedUpdate.DataType.IsTaskBound()
+                            || plannedUpdate.Update.Locked == false
+                    )
+                );
+            }
+        }
+
+        foreach (PlannedDataElementDeletion plannedDelete in plan.DeleteDataElements)
+        {
+            builder.AddDataElementDeletion(plannedDelete.ExistingDataElement);
+        }
+
+        return builder.Build();
     }
 
     private ActionResult<InstanceMutationResponse> BuildMutationResponse(
@@ -1542,10 +1478,10 @@ public class InstanceMutationsController(
         ProblemDetails Problem
     )> StreamFilePartsAndStageBlobs(
         MultipartReader reader,
-        ValidatedMutationPlan plan,
+        DataElementMutationPlan plan,
         InstanceInternal instance,
         Application application,
-        BlobStagingScope blobStaging,
+        List<StagedBlob> stagedBlobs,
         CancellationToken cancellationToken
     )
     {
@@ -1618,7 +1554,7 @@ public class InstanceMutationsController(
                     application,
                     expected.TargetDataElementId,
                     section.Body,
-                    blobStaging,
+                    stagedBlobs,
                     cancellationToken
                 );
                 if (stageProblem is not null)
@@ -1699,7 +1635,7 @@ public class InstanceMutationsController(
             ?? ValidateProcessStateRequest(request)
             ?? ValidateSubstatus(request)
             ?? ValidateCallerResult(request, idempotencyKey)
-            ?? ValidateMutationInstanceEvents(request, instanceOwnerPartyId, instanceGuid);
+            ?? ValidateAndInitializeInstanceEvents(request, instanceOwnerPartyId, instanceGuid);
     }
 
     private static ProblemDetails ValidateDeleteInstanceRequest(
@@ -1864,15 +1800,6 @@ public class InstanceMutationsController(
         );
     }
 
-    private static InstanceStatus BuildHardDeleteStatus(InstanceStatus status, DateTime now)
-    {
-        status.IsHardDeleted = true;
-        status.IsSoftDeleted = true;
-        status.HardDeleted = now;
-        status.SoftDeleted ??= now;
-        return status;
-    }
-
     private static (Guid? IdempotencyKey, ProblemDetails Problem) TryReadMutationIdempotencyKey(
         string idempotencyKeyHeader,
         VersionPreconditions preconditions
@@ -1922,10 +1849,11 @@ public class InstanceMutationsController(
         }
     }
 
-    private async Task CleanupStagedBlobs(BlobStagingScope blobStaging)
+    private async Task CleanupStagedBlobs(List<StagedBlob> stagedBlobs)
     {
-        await blobStaging.Cleanup(stagedBlob =>
-            DataService.DeleteAllocatedBlobVersion(
+        foreach (StagedBlob stagedBlob in stagedBlobs)
+        {
+            await DataService.DeleteAllocatedBlobVersion(
                 blobRepository,
                 dataRepository,
                 stagedBlob.Org,
@@ -1933,8 +1861,8 @@ public class InstanceMutationsController(
                 stagedBlob.BlobStoragePath,
                 stagedBlob.BlobVersionId,
                 stagedBlob.StorageAccountNumber
-            )
-        );
+            );
+        }
     }
 
     private async Task<(
@@ -1948,7 +1876,7 @@ public class InstanceMutationsController(
         Application application,
         Guid dataElementId,
         Stream content,
-        BlobStagingScope blobStaging,
+        List<StagedBlob> stagedBlobs,
         CancellationToken cancellationToken
     )
     {
@@ -1989,7 +1917,7 @@ public class InstanceMutationsController(
                 return (null, null, 0, default, InstanceProblems.EmptyFile());
             }
 
-            blobStaging.Track(
+            stagedBlobs.Add(
                 new StagedBlob(
                     instance.Org,
                     dataElementId,
@@ -2015,61 +1943,36 @@ public class InstanceMutationsController(
         }
     }
 
-    private static Dictionary<string, object> BuildMetadataPropertyList(
+    private static InstanceMutationDataElementChanges BuildMetadataChanges(
         InstanceMutationUpdateDataElement update
     )
     {
-        Dictionary<string, object> propertyList = [];
-
-        if (update.ContentType is not null)
+        return new InstanceMutationDataElementChanges
         {
-            propertyList["/contentType"] = update.ContentType;
-        }
-
-        if (update.Filename is not null)
-        {
-            propertyList["/filename"] = update.Filename;
-        }
-
-        if (update.Refs is not null)
-        {
-            propertyList["/refs"] = update.Refs;
-        }
-
-        if (update.GeneratedFromTask is not null)
-        {
-            propertyList["/references"] = CreateGeneratedFromTaskReferences(
-                update.GeneratedFromTask
-            );
-        }
-
-        if (update.Metadata is not null)
-        {
-            propertyList["/metadata"] = update.Metadata;
-        }
-
-        if (update.UserDefinedMetadata is not null)
-        {
-            propertyList["/userDefinedMetadata"] = update.UserDefinedMetadata;
-        }
-
-        if (update.Tags is not null)
-        {
-            propertyList["/tags"] = update.Tags;
-        }
-
-        if (update.Locked.HasValue)
-        {
-            propertyList["/locked"] = update.Locked.Value;
-        }
-
-        return propertyList;
+            ContentType = update.ContentType is null
+                ? default
+                : Change<string>.Set(update.ContentType),
+            Filename = update.Filename is null ? default : Change<string>.Set(update.Filename),
+            Refs = update.Refs is null ? default : Change<IReadOnlyList<Guid>>.Set(update.Refs),
+            References = update.GeneratedFromTask is null
+                ? default
+                : Change<IReadOnlyList<Reference>>.Set(
+                    CreateGeneratedFromTaskReferences(update.GeneratedFromTask)
+                ),
+            Metadata = update.Metadata is null
+                ? default
+                : Change<IReadOnlyList<KeyValueEntry>>.Set(update.Metadata),
+            UserDefinedMetadata = update.UserDefinedMetadata is null
+                ? default
+                : Change<IReadOnlyList<KeyValueEntry>>.Set(update.UserDefinedMetadata),
+            Tags = update.Tags is null ? default : Change<IReadOnlyList<string>>.Set(update.Tags),
+            Locked = update.Locked,
+        };
     }
 
-    private static (
-        string BlobVersionId,
-        ProblemDetails Problem
-    ) TryNormalizeExpectedCurrentBlobVersion(string expectedCurrentBlobVersion)
+    private static (Guid? BlobVersion, ProblemDetails Problem) TryParseExpectedBlobVersion(
+        string expectedCurrentBlobVersion
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedCurrentBlobVersion))
         {
@@ -2077,7 +1980,7 @@ public class InstanceMutationsController(
         }
 
         string blobVersionId = expectedCurrentBlobVersion.Trim();
-        if (!BlobVersionId.TryDecode(blobVersionId, out _))
+        if (!BlobVersionId.TryDecode(blobVersionId, out Guid blobVersion))
         {
             return (
                 null,
@@ -2087,41 +1990,27 @@ public class InstanceMutationsController(
             );
         }
 
-        return (blobVersionId, null);
+        return (blobVersion, null);
     }
 
     private static DataElementInternal CloneDataElementForScan(
         DataElementInternal dataElement,
-        Dictionary<string, object> propertyList,
-        string blobStoragePath
+        StagedFileContent staged,
+        string contentType,
+        string filename,
+        FileScanResult fileScanResult
     )
     {
         DataElementInternal clone =
             System.Text.Json.JsonSerializer.Deserialize<DataElementInternal>(
                 System.Text.Json.JsonSerializer.Serialize(dataElement)
             );
-        clone.BlobStoragePath = blobStoragePath;
-
-        if (propertyList.TryGetValue("/contentType", out object contentType))
-        {
-            clone.ContentType = (string)contentType;
-        }
-
-        if (propertyList.TryGetValue("/filename", out object filename))
-        {
-            clone.Filename = (string)filename;
-        }
-
-        if (propertyList.TryGetValue("/size", out object size))
-        {
-            clone.Size = (long)size;
-        }
-
-        if (propertyList.TryGetValue("/fileScanResult", out object fileScanResult))
-        {
-            clone.FileScanResult = (FileScanResult)fileScanResult;
-        }
-
+        clone.BlobStoragePath = staged.BlobStoragePath;
+        clone.BlobVersionId = staged.BlobVersionId;
+        clone.ContentType = contentType;
+        clone.Filename = filename;
+        clone.Size = staged.Size;
+        clone.FileScanResult = fileScanResult;
         return clone;
     }
 
@@ -2201,45 +2090,30 @@ public class InstanceMutationsController(
         int? StorageAccountNumber
     );
 
-    private sealed class BlobStagingScope
-    {
-        private readonly List<StagedBlob> _stagedBlobs = [];
-
-        public void Track(StagedBlob stagedBlob) => _stagedBlobs.Add(stagedBlob);
-
-        public async Task Cleanup(Func<StagedBlob, Task> cleanup)
-        {
-            foreach (StagedBlob stagedBlob in _stagedBlobs)
-            {
-                await cleanup(stagedBlob);
-            }
-        }
-    }
-
-    private sealed class ValidatedMutationPlan
+    private sealed class DataElementMutationPlan
     {
         public Dictionary<string, ExpectedFilePart> ExpectedFileParts { get; } =
             new(StringComparer.Ordinal);
 
-        public List<PlannedCreateDataElement> CreateDataElements { get; } = [];
+        public List<PlannedDataElementCreation> CreateDataElements { get; } = [];
 
-        public List<PlannedUpdateDataElement> UpdateDataElements { get; } = [];
+        public List<PlannedDataElementUpdate> UpdateDataElements { get; } = [];
 
-        public List<PlannedDeleteDataElement> DeleteDataElements { get; } = [];
+        public List<PlannedDataElementDeletion> DeleteDataElements { get; } = [];
     }
 
-    private sealed record PlannedCreateDataElement(
+    private sealed record PlannedDataElementCreation(
         InstanceMutationCreateDataElement Create,
         Guid DataElementId,
         DataType DataType
     );
 
-    private sealed record PlannedUpdateDataElement(
+    private sealed record PlannedDataElementUpdate(
         InstanceMutationUpdateDataElement Update,
         DataElementInternal ExistingDataElement,
         DataType DataType,
-        Dictionary<string, object> PropertyList,
-        string ExpectedCurrentBlobVersion,
+        InstanceMutationDataElementChanges Changes,
+        Guid? ExpectedCurrentBlobVersion,
         bool HasContentUpdate
     );
 
@@ -2254,116 +2128,119 @@ public class InstanceMutationsController(
         string FileName
     );
 
-    private sealed record PlannedDeleteDataElement(DataElementInternal ExistingDataElement);
+    private sealed record PlannedDataElementDeletion(DataElementInternal ExistingDataElement);
 
-    private sealed record PreparedMutationWork(
+    private sealed record PreparedMutation(
         InstanceMutationCommit Commit,
         IReadOnlyList<FileScanCandidate> FileScanCandidates,
-        IReadOnlyList<DataElementInternal> PostCommitBlobCleanupDataElements
+        IReadOnlyList<DataElementInternal> DataElementsForBlobCleanup
     );
 
-    private sealed record AppliedMutationWork(
-        PreparedMutationWork PreparedWork,
+    private sealed record AppliedMutation(
+        PreparedMutation PreparedMutation,
         InstanceMutationApplyResult ApplyResult
     );
 
-    private sealed record MutationInstanceUpdates(
-        InstanceInternal InstanceUpdates,
-        List<string> InstanceUpdateProperties,
-        DateTime LastChanged,
-        string LastChangedBy,
+    private sealed record InstanceChangesAndEvents(
+        InstanceMutationChanges Changes,
+        ProcessState ProcessStateForEvents,
         List<InstanceEvent> InstanceEvents
     );
 
-    private sealed class PreparedMutationWorkBuilder
+    private sealed class PreparedMutationBuilder(
+        InstanceChangesAndEvents instanceChangesAndEvents,
+        InstanceMutationStamp stamp,
+        VersionPreconditions preconditions,
+        int snapshotProcessStateVersion,
+        Guid? idempotencyKey,
+        string callerResult,
+        Func<InstanceEventType, DataElementInternal, InstanceEvent> buildInstanceEvent
+    )
     {
-        private readonly List<DataElementInternal> _createDataElements = [];
+        private readonly List<DataElementCreation> _createDataElements = [];
 
-        private readonly List<InstanceMutationDataElementUpdate> _updateDataElements = [];
+        private readonly List<DataElementUpdate> _updateDataElements = [];
 
-        private readonly List<InstanceMutationDataElementDelete> _deleteDataElements = [];
+        private readonly List<DataElementDeletion> _deleteDataElements = [];
 
         private readonly List<FileScanCandidate> _fileScanCandidates = [];
 
         private readonly List<(
             InstanceEventType EventType,
             DataElementInternal DataElement
-        )> _transactionalEvents = [];
+        )> _pendingDataElementEvents = [];
 
-        private readonly List<DataElementInternal> _postCommitBlobCleanupDataElements = [];
+        private readonly List<DataElementInternal> _dataElementsForBlobCleanup = [];
 
-        public void AddCreatedDataElement(
+        public void AddDataElementCreation(
             DataElementInternal dataElement,
             DataType dataType,
             DateTimeOffset blobTimestamp
         )
         {
-            _createDataElements.Add(dataElement);
+            _createDataElements.Add(
+                new DataElementCreation(
+                    dataElement,
+                    BlobVersionId.Decode(dataElement.BlobVersionId)
+                )
+            );
             _fileScanCandidates.Add(new FileScanCandidate(dataElement, dataType, blobTimestamp));
-            _transactionalEvents.Add((InstanceEventType.Created, dataElement));
+            _pendingDataElementEvents.Add((InstanceEventType.Created, dataElement));
         }
 
-        public void AddUpdatedDataElement(InstanceMutationDataElementUpdate update) =>
+        public void AddDataElementMetadataUpdate(DataElementUpdate update) =>
             _updateDataElements.Add(update);
 
-        public void AddUpdatedContent(
+        public void AddDataElementContentUpdate(
+            DataElementUpdate update,
             DataElementInternal dataElement,
             DataType dataType,
             DateTimeOffset blobTimestamp
         )
         {
+            _updateDataElements.Add(update);
             _fileScanCandidates.Add(new FileScanCandidate(dataElement, dataType, blobTimestamp));
-            _transactionalEvents.Add((InstanceEventType.Saved, dataElement));
+            _pendingDataElementEvents.Add((InstanceEventType.Saved, dataElement));
         }
 
-        public void AddDeletedDataElement(DataElementInternal dataElement)
+        public void AddDataElementDeletion(DataElementInternal dataElement)
         {
-            _deleteDataElements.Add(
-                new InstanceMutationDataElementDelete(dataElement, IgnoreLock: true)
-            );
-            _transactionalEvents.Add((InstanceEventType.Deleted, dataElement));
-            _postCommitBlobCleanupDataElements.Add(dataElement);
+            _deleteDataElements.Add(new DataElementDeletion(dataElement.Id, IgnoreLock: true));
+            _pendingDataElementEvents.Add((InstanceEventType.Deleted, dataElement));
+            _dataElementsForBlobCleanup.Add(dataElement);
         }
 
-        public PreparedMutationWork Build(
-            MutationInstanceUpdates mutationUpdates,
-            VersionPreconditions preconditions,
-            int snapshotProcessStateVersion,
-            Guid? idempotencyKey,
-            string callerResult,
-            Func<InstanceEventType, DataElementInternal, InstanceEvent> buildInstanceEvent
-        )
+        public PreparedMutation Build()
         {
-            List<InstanceEvent> instanceEvents = [.. mutationUpdates.InstanceEvents];
+            List<InstanceEvent> instanceEvents = [.. instanceChangesAndEvents.InstanceEvents];
             foreach (
                 (
                     InstanceEventType eventType,
                     DataElementInternal dataElement
-                ) in _transactionalEvents
+                ) in _pendingDataElementEvents
             )
             {
                 instanceEvents.Add(buildInstanceEvent(eventType, dataElement));
             }
 
-            InstanceMutationCommit commit = new(
-                _createDataElements,
-                _updateDataElements,
-                _deleteDataElements,
-                mutationUpdates.InstanceUpdates,
-                mutationUpdates.InstanceUpdateProperties,
-                preconditions.InstanceVersion,
-                snapshotProcessStateVersion,
-                instanceEvents,
-                idempotencyKey,
-                mutationUpdates.LastChanged,
-                mutationUpdates.LastChangedBy,
-                callerResult
-            );
+            InstanceMutationCommit commit = new()
+            {
+                Stamp = stamp,
+                CreateDataElements = _createDataElements,
+                UpdateDataElements = _updateDataElements,
+                DeleteDataElements = _deleteDataElements,
+                InstanceChanges = instanceChangesAndEvents.Changes,
+                ExpectedInstanceVersion = preconditions.InstanceVersion,
+                ExpectedProcessStateVersion = snapshotProcessStateVersion,
+                InstanceEvents = instanceEvents,
+                IdempotencyKey = idempotencyKey,
+                CallerResult = callerResult,
+            };
 
-            return new PreparedMutationWork(
+            return new PreparedMutation(
                 commit,
                 [.. _fileScanCandidates],
-                [.. _postCommitBlobCleanupDataElements]
+                [.. _dataElementsForBlobCleanup]
             );
         }
     }
