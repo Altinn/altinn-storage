@@ -35,7 +35,19 @@ public static class SwaggerExtensions
     public const string CompleteSwaggerDocName = "v1";
 
     /// <summary>
-    /// Configures Swagger for the Storage API. Pass this to services.AddSwaggerGen() in Program.cs.
+    /// Adds Swagger document generation for the Storage API, with Newtonsoft.Json support.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddSwagger(this IServiceCollection services)
+    {
+        services.AddSwaggerGen(StorageSwaggerGen);
+        services.AddSwaggerGenNewtonsoftSupport();
+        return services;
+    }
+
+    /// <summary>
+    /// Configures Swagger for the Storage API. <see cref="AddSwagger"/> passes this to services.AddSwaggerGen().
     /// </summary>
     /// <param name="c">The SwaggerGenOptions to configure.</param>
     public static void StorageSwaggerGen(SwaggerGenOptions c)
@@ -118,7 +130,7 @@ public static class SwaggerExtensions
     }
 
     /// <summary>
-    /// Configures the Swagger UI for the Storage API. Pass this to app.UseSwaggerUI() in Program.cs.
+    /// Configures the Swagger UI for the Storage API. Passed to app.UseSwaggerUI() in Development.
     /// </summary>
     /// <param name="options"></param>
     public static void ConfigureSwaggerUI(SwaggerUIOptions options)
