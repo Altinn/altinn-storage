@@ -55,7 +55,7 @@ public class ProcessControllerTest : IAsyncLifetime
         IProcessDataCleanupService? processDataCleanupService = null,
         IDataService? dataService = null,
         IApplicationService? applicationService = null,
-        IProcessAuthorizer? processAuthorizer = null,
+        IPDP? pdp = null,
         Action<ProcessState>? configure = null,
         string? deleteGeneratedElements = null,
         int? expectedInstanceVersion = null,
@@ -95,7 +95,7 @@ public class ProcessControllerTest : IAsyncLifetime
             processDataCleanupService: processDataCleanupService,
             dataService: dataService,
             applicationService: applicationService,
-            processAuthorizer: processAuthorizer
+            pdp: pdp
         );
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         // rawExpectedInstanceVersion carries values the version precondition parser must reject,
@@ -425,15 +425,7 @@ public class ProcessControllerTest : IAsyncLifetime
                 )
             )
             .ReturnsAsync(new InstanceMutationApplyResult(false, [], snapshot));
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
 
         // Act
         using HttpResponseMessage response = await SendUpdateRequest(
@@ -442,7 +434,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object,
+            pdp: pdpMock.Object,
             expectedInstanceVersion: expectedInstanceVersion
         );
 
@@ -504,7 +496,7 @@ public class ProcessControllerTest : IAsyncLifetime
             )
             .ReturnsAsync(snapshot);
         Mock<IInstanceMutationRepository> mutationRepositoryMock = new();
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
+        Mock<IPDP> pdpMock = new();
 
         // Act
         using HttpResponseMessage response = await SendUpdateRequest(
@@ -513,7 +505,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object,
+            pdp: pdpMock.Object,
             expectedInstanceVersion: instanceVersionMismatch ? instanceVersion - 1 : null,
             expectedProcessStateVersion: processStateVersionMismatch
                 ? processStateVersion - 1
@@ -529,14 +521,7 @@ public class ProcessControllerTest : IAsyncLifetime
             instanceVersion,
             processStateVersion
         );
-        processAuthorizerMock.Verify(
-            authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                ),
-            Times.Never
-        );
+        pdpMock.VerifyNotAsked();
         repositoryMock.Verify(
             repository =>
                 repository.Update(
@@ -607,15 +592,7 @@ public class ProcessControllerTest : IAsyncLifetime
                 )
             )
             .ThrowsAsync(exception);
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
 
         // Act
         using HttpResponseMessage response = await SendUpdateRequest(
@@ -624,7 +601,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object
+            pdp: pdpMock.Object
         );
 
         // Assert
@@ -687,15 +664,7 @@ public class ProcessControllerTest : IAsyncLifetime
                 (Guid _, long _, InstanceMutationCommit mutation, CancellationToken _) =>
                     new InstanceMutationApplyResult(false, [], mutation.InstanceUpdates)
             );
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
 
         using HttpResponseMessage response = await SendUpdateRequest(
             useInstanceAndEventsEndpoint,
@@ -703,7 +672,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object,
+            pdp: pdpMock.Object,
             configure: state => state.Status = ProcessStatus.Processing,
             expectedProcessStateVersion: expectedProcessStateVersion
         );
@@ -776,15 +745,7 @@ public class ProcessControllerTest : IAsyncLifetime
                     return new InstanceMutationApplyResult(false, [], mutation.InstanceUpdates);
                 }
             );
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
 
         using HttpResponseMessage response = await SendUpdateRequest(
             useInstanceAndEventsEndpoint: true,
@@ -792,7 +753,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object,
+            pdp: pdpMock.Object,
             configure: state => state.Started = clientTimestamp,
             configureUpdate: update =>
                 update.Events = [
@@ -848,15 +809,7 @@ public class ProcessControllerTest : IAsyncLifetime
                     return new InstanceMutationApplyResult(false, [], mutation.InstanceUpdates);
                 }
             );
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
         DateTime before = DateTime.UtcNow;
 
         using HttpResponseMessage response = await SendUpdateRequest(
@@ -865,7 +818,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object,
+            pdp: pdpMock.Object,
             configureUpdate: update =>
                 update.Events = [
                     new InstanceEvent
@@ -1047,15 +1000,7 @@ public class ProcessControllerTest : IAsyncLifetime
                 )
             )
             .ThrowsAsync(new ProcessStatusConflictException(currentStatus));
-        Mock<IProcessAuthorizer> processAuthorizerMock = new();
-        processAuthorizerMock
-            .Setup(authorizer =>
-                authorizer.AuthorizeProcessNext(
-                    It.IsAny<InstanceInternal>(),
-                    It.IsAny<ProcessState>()
-                )
-            )
-            .ReturnsAuthorization(true);
+        Mock<IPDP> pdpMock = new Mock<IPDP>().SetupPermit();
 
         using HttpResponseMessage response = await SendUpdateRequest(
             useInstanceAndEventsEndpoint,
@@ -1063,7 +1008,7 @@ public class ProcessControllerTest : IAsyncLifetime
             $"1337/{instanceGuid}",
             repositoryMock.Object,
             mutationRepositoryMock.Object,
-            processAuthorizer: processAuthorizerMock.Object
+            pdp: pdpMock.Object
         );
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
@@ -2100,7 +2045,9 @@ public class ProcessControllerTest : IAsyncLifetime
     )
     {
         // Act
-        List<string> result = ProcessAuthorizer.GetActionsThatAllowProcessNextForTaskType(taskType);
+        List<string> result = AuthorizationService.GetActionsThatAllowProcessNextForTaskType(
+            taskType
+        );
 
         // Assert
         Assert.Equal(expectedActions, result);
@@ -2225,7 +2172,7 @@ public class ProcessControllerTest : IAsyncLifetime
         IProcessDataCleanupService? processDataCleanupService = null,
         IDataService? dataService = null,
         IApplicationService? applicationService = null,
-        IProcessAuthorizer? processAuthorizer = null
+        IPDP? pdp = null
     )
     {
         // No setup required for these services. They are not in use by the ApplicationController
@@ -2241,7 +2188,14 @@ public class ProcessControllerTest : IAsyncLifetime
 
                     services.AddSingleton(keyVaultWrapper.Object);
                     services.AddSingleton(partiesWrapper.Object);
-                    services.AddSingleton<IPDP, PepWithPDPAuthorizationMockSI>();
+                    if (pdp != null)
+                    {
+                        services.AddSingleton(pdp);
+                    }
+                    else
+                    {
+                        services.AddSingleton<IPDP, PepWithPDPAuthorizationMockSI>();
+                    }
                     services.AddSingleton<
                         IPublicSigningKeyProvider,
                         PublicSigningKeyProviderMock
@@ -2310,11 +2264,6 @@ public class ProcessControllerTest : IAsyncLifetime
                     if (applicationService != null)
                     {
                         services.AddSingleton(applicationService);
-                    }
-
-                    if (processAuthorizer != null)
-                    {
-                        services.AddSingleton(processAuthorizer);
                     }
                 });
             })

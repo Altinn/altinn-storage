@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -104,9 +105,9 @@ public class InstanceEventsController : StorageControllerBase
 
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
+                ScopeAccess.Write,
                 includeElements: false,
                 CancellationToken.None,
                 syncAdapterBypass: true
@@ -161,9 +162,9 @@ public class InstanceEventsController : StorageControllerBase
     )
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true
@@ -247,9 +248,9 @@ public class InstanceEventsController : StorageControllerBase
         }
 
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
+            ScopeAccess.Read,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true

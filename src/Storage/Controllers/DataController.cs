@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
@@ -145,11 +146,10 @@ public class DataController : StorageControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
+            await _authorizationService.GetAuthorizedInstanceForDataElement(
                 instanceGuid,
-                AuthorizationActions.Write,
-                includeElements: false,
+                dataGuid,
+                ScopeAccess.Write,
                 cancellationToken,
                 syncAdapterBypass: true
             );
@@ -197,14 +197,6 @@ public class DataController : StorageControllerBase
         if (dataTypeDefinition == null)
         {
             return dataTypeError;
-        }
-
-        if (
-            await dataTypeDefinition.AuthorizeWrite(_authorizationService, instance) is
-            { } dataTypeProblem
-        )
-        {
-            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: true) is { } conflict)
@@ -333,11 +325,10 @@ public class DataController : StorageControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
+            await _authorizationService.GetAuthorizedInstanceForDataElement(
                 instanceGuid,
-                AuthorizationActions.Read,
-                includeElements: false,
+                dataGuid,
+                ScopeAccess.Read,
                 cancellationToken,
                 syncAdapterBypass: true
             );
@@ -370,14 +361,6 @@ public class DataController : StorageControllerBase
         if (dataTypeDefinition == null)
         {
             return dataTypeError;
-        }
-
-        if (
-            await dataTypeDefinition.AuthorizeRead(_authorizationService, instance) is
-            { } dataTypeProblem
-        )
-        {
-            return Problem(dataTypeProblem);
         }
 
         bool appOwnerRequestingElement = User.GetOrg() == instance.Org;
@@ -529,14 +512,22 @@ public class DataController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal instance, ActionResult instanceError) = await GetInstanceAsync(
+        InstanceInternal instance = await _instanceRepository.GetOne(
             instanceGuid,
             false,
             cancellationToken
         );
-        if (instance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Read,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return instanceError;
+            return Problem(scopeProblem);
         }
 
         // Only the app owner reads blob versions.
@@ -669,9 +660,9 @@ public class DataController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -763,11 +754,9 @@ public class DataController : StorageControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
+            await _authorizationService.GetAuthorizedInstanceForNewData(
                 instanceGuid,
-                AuthorizationActions.Write,
-                includeElements: false,
+                dataType,
                 cancellationToken,
                 syncAdapterBypass: true
             );
@@ -793,14 +782,6 @@ public class DataController : StorageControllerBase
         if (dataTypeDefinition == null)
         {
             return dataTypeError;
-        }
-
-        if (
-            await dataTypeDefinition.AuthorizeWrite(_authorizationService, instance) is
-            { } dataTypeProblem
-        )
-        {
-            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
@@ -964,11 +945,10 @@ public class DataController : StorageControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
+            await _authorizationService.GetAuthorizedInstanceForDataElement(
                 instanceGuid,
-                AuthorizationActions.Write,
-                includeElements: false,
+                dataGuid,
+                ScopeAccess.Write,
                 cancellationToken,
                 syncAdapterBypass: true
             );
@@ -1001,14 +981,6 @@ public class DataController : StorageControllerBase
         if (dataTypeDefinition == null)
         {
             return dataTypeError;
-        }
-
-        if (
-            await dataTypeDefinition.AuthorizeWrite(_authorizationService, instance) is
-            { } dataTypeProblem
-        )
-        {
-            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
@@ -1325,11 +1297,10 @@ public class DataController : StorageControllerBase
         }
 
         (InstanceInternal instance, ProblemDetails problem) =
-            await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
+            await _authorizationService.GetAuthorizedInstanceForDataElement(
                 instanceGuid,
-                AuthorizationActions.Write,
-                includeElements: false,
+                dataGuid,
+                ScopeAccess.Write,
                 cancellationToken,
                 syncAdapterBypass: true
             );
@@ -1370,14 +1341,6 @@ public class DataController : StorageControllerBase
         if (dataTypeDefinition is null)
         {
             return dataTypeError;
-        }
-
-        if (
-            await dataTypeDefinition.AuthorizeWrite(_authorizationService, instance) is
-            { } dataTypeProblem
-        )
-        {
-            return Problem(dataTypeProblem);
         }
 
         if (dataTypeDefinition.GetTaskBindingConflict(instance, isDelete: false) is { } conflict)
@@ -1609,30 +1572,6 @@ public class DataController : StorageControllerBase
         return application is null
             ? (null, Problem(InstanceProblems.ApplicationNotFound(appId)))
             : (application, null);
-    }
-
-    private async Task<(InstanceInternal Instance, ActionResult ErrorMessage)> GetInstanceAsync(
-        Guid instanceGuid,
-        bool includeDataelements,
-        CancellationToken cancellationToken
-    )
-    {
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            includeDataelements,
-            cancellationToken
-        );
-
-        return instance is null
-            ? (
-                null,
-                Problem(
-                    InstanceProblems.InstanceNotFound(
-                        $"Unable to find any instance with id: {instanceGuid}."
-                    )
-                )
-            )
-            : (instance, null);
     }
 
     private async Task<(

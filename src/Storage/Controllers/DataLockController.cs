@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Extensions;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Models;
@@ -23,29 +24,18 @@ namespace Altinn.Platform.Storage.Controllers;
 [ApiController]
 public class DataLockController : StorageControllerBase
 {
-    private readonly IInstanceRepository _instanceRepository;
     private readonly IDataRepository _dataRepository;
     private readonly IAuthorization _authorizationService;
-    private readonly IProcessAuthorizer _processAuthorizer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DataLockController"/> class
     /// </summary>
-    /// <param name="instanceRepository">the instance repository</param>
     /// <param name="dataRepository">the data repository handler</param>
     /// <param name="authorizationService">the authorization service.</param>
-    /// <param name="processAuthorizer">the process authorizer.</param>
-    public DataLockController(
-        IInstanceRepository instanceRepository,
-        IDataRepository dataRepository,
-        IAuthorization authorizationService,
-        IProcessAuthorizer processAuthorizer
-    )
+    public DataLockController(IDataRepository dataRepository, IAuthorization authorizationService)
     {
-        _instanceRepository = instanceRepository;
         _dataRepository = dataRepository;
         _authorizationService = authorizationService;
-        _processAuthorizer = processAuthorizer;
     }
 
     /// <summary>
@@ -88,19 +78,16 @@ public class DataLockController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal? instance, ActionResult? instanceError) = await GetInstanceAsync(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance == null)
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                ScopeAccess.Write,
+                includeElements: true,
+                cancellationToken
+            );
+        if (instance is null)
         {
-            return instanceError!;
-        }
-
-        if (await _processAuthorizer.AuthorizeDataElementLock(instance) is { } lockProblem)
-        {
-            return Problem(lockProblem);
+            return Problem(problem!);
         }
 
         DataElementInternal? dataElement = instance.Data.FirstOrDefault(d => d.Id == dataGuid);
@@ -171,23 +158,17 @@ public class DataLockController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        (InstanceInternal? instance, _) = await GetInstanceAsync(
-            instanceGuid,
-            false,
-            cancellationToken
-        );
-        if (instance == null)
+        (InstanceInternal? instance, ProblemDetails? problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceGuid,
+                [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject],
+                ScopeAccess.Write,
+                includeElements: false,
+                cancellationToken
+            );
+        if (instance is null)
         {
-            return Problem(AuthorizationProblems.Forbidden());
-        }
-
-        ProblemDetails? unlockProblem = await _authorizationService.AuthorizeAnyOfInstanceActions(
-            instance,
-            [AuthorizationActions.Write, "unlock", AuthorizationActions.Reject]
-        );
-        if (unlockProblem is not null)
-        {
-            return Problem(unlockProblem);
+            return Problem(problem!);
         }
 
         try
@@ -208,32 +189,5 @@ public class DataLockController : StorageControllerBase
         {
             return Problem(InstanceProblems.Repository(e));
         }
-    }
-
-    private async Task<(InstanceInternal? Instance, ActionResult? ErrorMessage)> GetInstanceAsync(
-        Guid instanceGuid,
-        bool includeDataElements,
-        CancellationToken cancellationToken
-    )
-    {
-        InstanceInternal? instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            includeDataElements,
-            cancellationToken
-        );
-
-        if (instance == null)
-        {
-            return (
-                null,
-                Problem(
-                    InstanceProblems.InstanceNotFound(
-                        $"Unable to find any instance with id: {instanceGuid}."
-                    )
-                )
-            );
-        }
-
-        return (instance, null);
     }
 }

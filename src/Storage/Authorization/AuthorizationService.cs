@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -11,8 +12,10 @@ using Altinn.Common.PEP.Configuration;
 using Altinn.Common.PEP.Constants;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Common.PEP.Interfaces;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Helpers;
+using Altinn.Platform.Storage.Interface.Models;
 using Altinn.Platform.Storage.Models;
 using Altinn.Platform.Storage.Repository;
 using Microsoft.AspNetCore.Http;
@@ -36,6 +39,9 @@ namespace Altinn.Platform.Storage.Authorization;
 /// <param name="memoryCache">The memory cache</param>
 /// <param name="pepSettings">The settings for pep</param>
 /// <param name="instanceRepository">Repository used to load the instance an authorization decision concerns.</param>
+/// <param name="scopeAuthorizer">Checks the API scopes before Altinn Authorization is asked.</param>
+/// <param name="dataRepository">Repository used to find the data type of a data element.</param>
+/// <param name="applicationRepository">Repository used to find a data type's required actions.</param>
 public class AuthorizationService(
     IPDP pdp,
     IClaimsPrincipalProvider claimsPrincipalProvider,
@@ -43,9 +49,15 @@ public class AuthorizationService(
     IOptions<GeneralSettings> settings,
     IMemoryCache memoryCache,
     IOptions<PepSettings> pepSettings,
-    IInstanceRepository instanceRepository
+    IInstanceRepository instanceRepository,
+    IInstanceScopeAuthorizer scopeAuthorizer,
+    IDataRepository dataRepository,
+    IApplicationRepository applicationRepository
 ) : IAuthorization
 {
+    private readonly IDataRepository _dataRepository = dataRepository;
+    private readonly IApplicationRepository _applicationRepository = applicationRepository;
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer = scopeAuthorizer;
     private readonly IPDP _pdp = pdp;
     private readonly IInstanceRepository _instanceRepository = instanceRepository;
     private readonly IClaimsPrincipalProvider _claimsPrincipalProvider = claimsPrincipalProvider;
@@ -237,48 +249,68 @@ public class AuthorizationService(
         string? task = null
     )
     {
-        string org = instance.Org;
-        string app = instance.AppId.Split('/')[1];
-        int instanceOwnerPartyId = int.Parse(instance.InstanceOwner.PartyId);
-        XacmlJsonRequestRoot request;
+        if (instance.Id != Guid.Empty)
+        {
+            return await AskActions(
+                instance,
+                [action],
+                requireAll: true,
+                task,
+                CancellationToken.None
+            );
+        }
 
         ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
-        if (instance.Id == Guid.Empty)
-        {
-            request = DecisionHelper.CreateDecisionRequest(
-                org,
-                app,
-                user,
-                action,
-                instanceOwnerPartyId,
-                null
-            );
-        }
-        else
-        {
-            request = DecisionHelper.CreateDecisionRequest(
-                org,
-                app,
-                user,
-                action,
-                instanceOwnerPartyId,
-                instance.Id,
-                task
-            );
-        }
-
+        XacmlJsonRequestRoot request = DecisionHelper.CreateDecisionRequest(
+            instance.Org,
+            instance.AppId.Split('/')[1],
+            user,
+            action,
+            int.Parse(instance.InstanceOwner.PartyId),
+            null
+        );
         XacmlJsonResponse? response = await AskPdp(request);
         return ToProblem(response, user, nameof(AuthorizeInstanceAction), request);
     }
 
     /// <inheritdoc />
     public async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> GetAuthorizedInstance(
-        int instanceOwnerPartyId,
         Guid instanceGuid,
-        string action,
+        IReadOnlyList<string> actions,
+        ScopeAccess access,
         bool includeElements,
         CancellationToken cancellationToken,
         bool syncAdapterBypass = false
+    )
+    {
+        if (actions.Count == 0)
+        {
+            throw new ArgumentException("At least one action is required.", nameof(actions));
+        }
+
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            access,
+            includeElements,
+            cancellationToken
+        );
+        problem ??= await AuthorizeAnyInstanceAction(
+            instance,
+            actions,
+            syncAdapterBypass,
+            cancellationToken
+        );
+        return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <summary>
+    /// Loads the instance for the loaders and checks the API scopes, see <see cref="AuthorizeScopes"/>.
+    /// </summary>
+    private async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> LoadInstance(
+        Guid instanceGuid,
+        ScopeAccess access,
+        bool includeElements,
+        CancellationToken cancellationToken
     )
     {
         InstanceInternal? instance = await _instanceRepository.GetOne(
@@ -286,32 +318,338 @@ public class AuthorizationService(
             includeElements,
             cancellationToken
         );
+        return
+            await AuthorizeScopes(instance, instanceGuid, access, cancellationToken) is { } problem
+            ? (null, problem)
+            : (instance, null);
+    }
 
-        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        if (instance is null)
+    /// <inheritdoc />
+    public async Task<ProblemDetails?> AuthorizeScopes(
+        [NotNull] InstanceInternal? instance,
+        Guid instanceGuid,
+        ScopeAccess access,
+        CancellationToken cancellationToken
+    )
+    {
+        // [NotNull] tells callers that the instance exists when no problem is returned. With a problem, the
+        // caller answers with it and doesn't use the instance, so returning one for a null instance is fine.
+#pragma warning disable CS8777
+        if (
+            await _scopeAuthorizer.AuthorizeInstance(instance, access, cancellationToken) is
+            { } scopeProblem
+        )
         {
-            return (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid));
+            return scopeProblem;
         }
 
-        ProblemDetails? problem = await AuthorizeInstanceRequest(
-            instance,
-            action,
-            syncAdapterBypass,
+        // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
+        return instance is null ? AuthorizationProblems.NotFound(instanceGuid) : null;
+#pragma warning restore CS8777
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForCurrentTask(
+        Guid instanceGuid,
+        ScopeAccess access,
+        bool includeElements,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            access,
+            includeElements,
             cancellationToken
         );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        problem = await AuthorizeCurrentTask(instance, syncAdapterBypass);
         return problem is null ? (instance, null) : (null, problem);
     }
 
     /// <inheritdoc />
-    public async Task<ProblemDetails?> AuthorizeInstanceRequest(
+    public async Task<ProblemDetails?> AuthorizeCurrentTask(
+        InstanceInternal instance,
+        bool syncAdapterBypass = false
+    )
+    {
+        string? taskId = instance.Process?.CurrentTask?.ElementId;
+        List<string> actions = instance.Process?.CurrentTask is null
+            ? [AuthorizationActions.Write]
+            : GetActionsThatAllowProcessNextForTaskType(
+                instance.Process.CurrentTask.AltinnTaskType
+            );
+
+        // The flow type is not known before process next, so "reject" for an abandon flow is allowed too.
+        actions.Add(AuthorizationActions.Reject);
+
+        if ((syncAdapterBypass && HasSyncAdapterScope()) || IsCalledByApp(instance))
+        {
+            RecordChecked(instance, actions, permitted: actions);
+            return null;
+        }
+
+        return await AuthorizeAnyTaskAction(instance, actions, taskId);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProblemDetails?> AuthorizeProcessNext(
+        InstanceInternal instance,
+        ProcessState nextProcessState
+    )
+    {
+        ArgumentNullException.ThrowIfNull(nextProcessState);
+
+        if (instance.Process?.CurrentTask is null)
+        {
+            return IsCalledByApp(instance) ? null : AuthorizationProblems.Forbidden();
+        }
+
+        string taskId = instance.Process.CurrentTask.ElementId;
+        List<string> actions;
+        if (nextProcessState.CurrentTask?.FlowType == "AbandonCurrentMoveToNext")
+        {
+            actions = [AuthorizationActions.Reject];
+        }
+        else if (
+            nextProcessState.CurrentTask?.FlowType is not null
+            && nextProcessState.CurrentTask.FlowType != "CompleteCurrentMoveToNext"
+        )
+        {
+            actions = GetActionsThatAllowProcessNextForTaskType(
+                nextProcessState.CurrentTask.AltinnTaskType
+            );
+            taskId = nextProcessState.CurrentTask.ElementId;
+        }
+        else
+        {
+            actions = GetActionsThatAllowProcessNextForTaskType(
+                instance.Process.CurrentTask.AltinnTaskType
+            );
+        }
+
+        if (IsCalledByApp(instance))
+        {
+            if (IsCurrentTask(instance, taskId))
+            {
+                RecordChecked(instance, actions, permitted: actions);
+            }
+
+            return null;
+        }
+
+        if (actions.Count == 0)
+        {
+            return AuthorizationProblems.Forbidden();
+        }
+
+        return await AuthorizeAnyTaskAction(instance, actions, taskId);
+    }
+
+    /// <summary>
+    /// The actions that let a user complete a task of the given Altinn task type with process next.
+    /// </summary>
+    /// <param name="taskType">The Altinn task type, e.g. "data" or "signing".</param>
+    /// <returns>The actions, any one of which is enough.</returns>
+    public static List<string> GetActionsThatAllowProcessNextForTaskType(string? taskType)
+    {
+        return taskType switch
+        {
+            null => [],
+            "data" or "feedback" or "pdf" or "eFormidling" or "fiksArkiv" or "subformPdf" =>
+            [
+                AuthorizationActions.Write,
+            ],
+            "payment" => ["pay", AuthorizationActions.Write],
+            "confirmation" => ["confirm"],
+            "signing" => [AuthorizationActions.Sign, AuthorizationActions.Write],
+            _ => [taskType],
+        };
+    }
+
+    /// <summary>
+    /// Asks about all the actions on the task in one request. See <see cref="AskActions"/>.
+    /// </summary>
+    private Task<ProblemDetails?> AuthorizeAnyTaskAction(
+        InstanceInternal instance,
+        List<string> actions,
+        string? taskId
+    ) => AskActions(instance, actions, requireAll: false, taskId, CancellationToken.None);
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForDataElement(
+        Guid instanceGuid,
+        Guid dataElementId,
+        ScopeAccess access,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        if (access is not (ScopeAccess.Read or ScopeAccess.Write))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(access),
+                access,
+                "A data element is read or written."
+            );
+        }
+
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            access,
+            includeElements: false,
+            cancellationToken
+        );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        DataElementInternal? dataElement = await _dataRepository.Read(
+            instanceGuid,
+            dataElementId,
+            cancellationToken
+        );
+        return await AuthorizeDataAccess(
+            instance,
+            dataElement?.DataType,
+            access,
+            syncAdapterBypass,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc />
+    public async Task<(
+        InstanceInternal? Instance,
+        ProblemDetails? Problem
+    )> GetAuthorizedInstanceForNewData(
+        Guid instanceGuid,
+        string dataTypeId,
+        CancellationToken cancellationToken,
+        bool syncAdapterBypass = false
+    )
+    {
+        (InstanceInternal? instance, ProblemDetails? problem) = await LoadInstance(
+            instanceGuid,
+            ScopeAccess.Write,
+            includeElements: false,
+            cancellationToken
+        );
+        if (instance is null)
+        {
+            return (null, problem);
+        }
+
+        return await AuthorizeDataAccess(
+            instance,
+            dataTypeId,
+            ScopeAccess.Write,
+            syncAdapterBypass,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// Authorizes the instance action of <paramref name="access"/> and the action the data type requires for
+    /// it, in one request. Without the data type, such as for a missing data element or an undeclared data type,
+    /// only the instance action is asked about, and the caller reports what is missing.
+    /// </summary>
+    private async Task<(InstanceInternal? Instance, ProblemDetails? Problem)> AuthorizeDataAccess(
+        InstanceInternal instance,
+        string? dataTypeId,
+        ScopeAccess access,
+        bool syncAdapterBypass,
+        CancellationToken cancellationToken
+    )
+    {
+        DataType? dataType = null;
+        if (dataTypeId is not null)
+        {
+            Application? application = await _applicationRepository.FindOne(
+                instance.AppId,
+                instance.Org,
+                cancellationToken
+            );
+            dataType = application?.DataTypes?.FirstOrDefault(type => type.Id == dataTypeId);
+        }
+
+        (string instanceAction, string? dataTypeAction) =
+            access == ScopeAccess.Read
+                ? (AuthorizationActions.Read, dataType?.ActionRequiredToRead)
+                : (AuthorizationActions.Write, dataType?.ActionRequiredToWrite);
+
+        List<string> actions = [];
+        if (syncAdapterBypass && HasSyncAdapterScope())
+        {
+            RecordChecked(instance, [instanceAction], [instanceAction]);
+        }
+        else
+        {
+            actions.Add(instanceAction);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dataTypeAction))
+        {
+            if (IsCalledByApp(instance))
+            {
+                RecordChecked(instance, [dataTypeAction], [dataTypeAction]);
+            }
+            else
+            {
+                actions.Add(dataTypeAction);
+            }
+        }
+
+        ProblemDetails? problem =
+            actions.Count == 0
+                ? null
+                : await AskActions(instance, actions, requireAll: true, null, cancellationToken);
+        return problem is null ? (instance, null) : (null, problem);
+    }
+
+    /// <inheritdoc />
+    public bool IsCalledByApp(InstanceInternal instance) =>
+        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+
+    /// <inheritdoc />
+    public Task<ProblemDetails?> AuthorizeInstanceRequest(
         InstanceInternal? instance,
         string action,
         bool syncAdapterBypass = false,
         CancellationToken cancellationToken = default
+    ) => AuthorizeAnyInstanceAction(instance, [action], syncAdapterBypass, cancellationToken);
+
+    /// <summary>
+    /// Authorizes any one of <paramref name="actions"/> on the instance's current task, see
+    /// <see cref="AskActions"/>. With <paramref name="syncAdapterBypass"/>, the sync adapter is authorized for
+    /// all of them without asking, also for a missing instance.
+    /// </summary>
+    private async Task<ProblemDetails?> AuthorizeAnyInstanceAction(
+        InstanceInternal? instance,
+        IReadOnlyList<string> actions,
+        bool syncAdapterBypass,
+        CancellationToken cancellationToken
     )
     {
         if (syncAdapterBypass && HasSyncAdapterScope())
         {
+            if (instance is not null)
+            {
+                RecordChecked(instance, actions, permitted: actions);
+            }
+
             return null;
         }
 
@@ -322,21 +660,151 @@ public class AuthorizationService(
             return AuthorizationProblems.Forbidden();
         }
 
-        ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
+        return await AskActions(instance, actions, requireAll: false, null, cancellationToken);
+    }
 
-        XacmlJsonRequestRoot request = DecisionHelper.CreateDecisionRequest(
-            null,
-            null,
-            user,
-            action
-        );
-        SetResourceFromInstance(request, instance);
+    /// <summary>
+    /// Asks Altinn Authorization, in one request, which of <paramref name="actions"/> the caller may perform on
+    /// <paramref name="instance"/> in <paramref name="taskId"/>, or the instance's current task when it is
+    /// null. The decision is cached. On the current task, the answers are recorded in
+    /// <see cref="InstanceInternal.CheckedActions"/>. A single action is a plain request; several are a
+    /// multi request (<see cref="CreateMultiDecisionRequest"/>) whose results name their action.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="actions">The actions to ask about. There must be at least one.</param>
+    /// <param name="requireAll">Whether every action must be permitted, or any one of them is enough.</param>
+    /// <param name="taskId">The task to ask about, or null for the instance's current task.</param>
+    /// <param name="cancellationToken">Cancels the request to Altinn Authorization.</param>
+    /// <returns>
+    /// Null when the caller is authorized. Otherwise 403 when an answer that refuses access can't change on a
+    /// retry: with <paramref name="requireAll"/>, one action is denied; without it, every action is denied.
+    /// 503 when Altinn Authorization gave no decision on an action that could still have authorized the caller.
+    /// </returns>
+    private async Task<ProblemDetails?> AskActions(
+        InstanceInternal instance,
+        IReadOnlyList<string> actions,
+        bool requireAll,
+        string? taskId,
+        CancellationToken cancellationToken
+    )
+    {
+        string[] distinct = [.. actions.Distinct(StringComparer.Ordinal)];
+        if (distinct.Length == 0)
+        {
+            throw new ArgumentException("At least one action is required.", nameof(actions));
+        }
+
+        ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
+        XacmlJsonRequestRoot request;
+        if (distinct.Length == 1)
+        {
+            request = DecisionHelper.CreateDecisionRequest(null, null, user, distinct[0]);
+            SetResourceFromInstance(request, instance);
+        }
+        else
+        {
+            request = CreateMultiDecisionRequest(user, [instance], [.. distinct]);
+        }
+
+        if (taskId is not null)
+        {
+            SetTask(request, taskId);
+        }
+
         XacmlJsonResponse? response = await GetDecisionForRequestWithCache(
             request,
             cancellationToken
         );
 
-        return ToProblem(response, user, nameof(AuthorizeInstanceRequest), request);
+        HashSet<string> permitted = new(StringComparer.Ordinal);
+        List<XacmlJsonResult> results = response?.Response ?? [];
+
+        // A plain request has one result. Several can't be told apart, so they authorize nothing.
+        bool denied = distinct.Length == 1 && results.Count > 1;
+        foreach (XacmlJsonResult result in denied ? [] : results)
+        {
+            if (!AuthorizationProblems.IsDecided(result))
+            {
+                continue;
+            }
+
+            if (!DecisionHelper.ValidateDecisionResult(result, user))
+            {
+                denied = true;
+                continue;
+            }
+
+            permitted.UnionWith(
+                distinct.Length == 1
+                    ? distinct
+                    : GetAttributeValues(result.Category, XacmlResourceActionId)
+                        .Where(distinct.Contains)
+            );
+        }
+
+        if (IsCurrentTask(instance, taskId))
+        {
+            RecordChecked(instance, distinct, [.. permitted]);
+        }
+
+        if (requireAll ? permitted.Count == distinct.Length : permitted.Count > 0)
+        {
+            return null;
+        }
+
+        // A denial can't change on a retry. For any one action to be enough, every one must have been denied.
+        if (requireAll ? denied : AuthorizationProblems.HasDecision(response))
+        {
+            return AuthorizationProblems.Forbidden();
+        }
+
+        LogNoDecision(nameof(AskActions), request);
+        return AuthorizationProblems.AuthorizationUnavailable();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="taskId"/> is the instance's current task. Null means the current task.
+    /// </summary>
+    private static bool IsCurrentTask(InstanceInternal instance, string? taskId) =>
+        taskId is null || taskId == instance.Process?.CurrentTask?.ElementId;
+
+    /// <summary>
+    /// Records in <see cref="InstanceInternal.CheckedActions"/> that <paramref name="actions"/> were checked,
+    /// and that those in <paramref name="permitted"/> are authorized.
+    /// </summary>
+    private static void RecordChecked(
+        InstanceInternal instance,
+        IReadOnlyList<string> actions,
+        IReadOnlyList<string> permitted
+    )
+    {
+        foreach (string action in actions)
+        {
+            instance.CheckedActions[action] = permitted.Contains(action);
+        }
+    }
+
+    /// <summary>
+    /// Makes every resource in <paramref name="request"/> name <paramref name="taskId"/> as its task, instead
+    /// of the instance's current task or end event.
+    /// </summary>
+    private static void SetTask(XacmlJsonRequestRoot request, string taskId)
+    {
+        foreach (XacmlJsonCategory resource in request.Request.Resource)
+        {
+            resource.Attribute.RemoveAll(attribute =>
+                attribute.AttributeId is XacmlResourceTaskId or XacmlResourceEndId
+            );
+            resource.Attribute.Insert(
+                0,
+                DecisionHelper.CreateXacmlJsonAttribute(
+                    XacmlResourceTaskId,
+                    taskId,
+                    DefaultType,
+                    DefaultIssuer
+                )
+            );
+        }
     }
 
     /// <summary>
@@ -442,52 +910,6 @@ public class AuthorizationService(
             );
             return null;
         }
-    }
-
-    /// <inheritdoc />
-    public async Task<ProblemDetails?> AuthorizeAnyOfInstanceActions(
-        InstanceInternal instance,
-        List<string> actions
-    )
-    {
-        if (actions.Count == 0)
-        {
-            return AuthorizationProblems.Forbidden();
-        }
-
-        ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
-        XacmlJsonRequestRoot request = CreateMultiDecisionRequest(user, [instance], actions);
-
-        _logger.LogDebug(
-            "// Authorization Helper // AuthorizeAnyOfInstanceActions // request: {Request}",
-            JsonSerializer.Serialize(request)
-        );
-        XacmlJsonResponse? response = await AskPdp(request);
-
-        _logger.LogDebug(
-            "// Authorization Helper // AuthorizeAnyOfInstanceActions // response: {Response}",
-            JsonSerializer.Serialize(response)
-        );
-
-        // One permitted action is enough, even when Altinn Authorization could not decide on another.
-        if (
-            response?.Response is not null
-            && response.Response.Exists(result =>
-                AuthorizationProblems.IsDecided(result)
-                && DecisionHelper.ValidateDecisionResult(result, user)
-            )
-        )
-        {
-            return null;
-        }
-
-        if (!AuthorizationProblems.HasDecision(response))
-        {
-            LogNoDecision(nameof(AuthorizeAnyOfInstanceActions), request);
-            return AuthorizationProblems.AuthorizationUnavailable();
-        }
-
-        return AuthorizationProblems.Forbidden();
     }
 
     /// <inheritdoc />
@@ -981,21 +1403,9 @@ public class AuthorizationService(
     }
 
     /// <inheritdoc />
-    public bool HasSyncAdapterScope()
-    {
-        string? scope = _settings.InstanceSyncAdapterScope;
-        string? contextScope = GetContextScope();
-        if (string.IsNullOrEmpty(scope) || string.IsNullOrWhiteSpace(contextScope))
-        {
-            return false;
-        }
-
-        return contextScope
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Contains(scope, StringComparer.Ordinal);
-    }
-
-    /// <inheritdoc />
-    public bool IsCalledByApp(InstanceInternal instance) =>
-        _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+    public bool HasSyncAdapterScope() =>
+        InstanceScopeAuthorizer.HasScope(
+            _claimsPrincipalProvider.GetUser(),
+            _settings.InstanceSyncAdapterScope
+        );
 }

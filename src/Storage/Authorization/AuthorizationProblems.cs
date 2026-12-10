@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using Altinn.Authorization.ABAC.Xacml;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -40,6 +42,29 @@ internal static class AuthorizationProblems
         };
 
     /// <summary>
+    /// The <c>type</c> of <see cref="InsufficientScope"/>.
+    /// </summary>
+    internal const string InsufficientScopeType = "insufficient_scope";
+
+    /// <summary>
+    /// 403: the token has no scope that gives the access the endpoint requires. Retrying will not help.
+    /// Decided without asking Altinn Authorization.
+    /// </summary>
+    internal static ProblemDetails InsufficientScope(
+        ScopeAccess access,
+        IReadOnlyList<string> requiredScopes
+    ) =>
+        new()
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Type = InsufficientScopeType,
+            Title = "Insufficient scope",
+            Detail =
+                $"The token has no scope that gives {access.ToName()} access to this resource. Any one of the scopes in requiredScopes is enough.",
+            Extensions = { ["requiredScopes"] = requiredScopes },
+        };
+
+    /// <summary>
     /// 503: Altinn Authorization gave no decision, so it is unknown whether the caller is authorized.
     /// The caller may retry.
     /// </summary>
@@ -53,15 +78,15 @@ internal static class AuthorizationProblems
         };
 
     /// <summary>
-    /// 404: the caller is authorized, but the instance does not exist.
+    /// 404: the instance does not exist, or is answered as missing. Altinn Authorization is not asked.
     /// </summary>
-    internal static ProblemDetails NotFound(int instanceOwnerPartyId, Guid instanceGuid) =>
+    internal static ProblemDetails NotFound(Guid instanceGuid) =>
         new()
         {
             Status = StatusCodes.Status404NotFound,
             Type = "instance_not_found",
             Title = "Instance not found",
-            Detail = $"Unable to find any instance with id: {instanceOwnerPartyId}/{instanceGuid}.",
+            Detail = $"Unable to find instance {instanceGuid}.",
         };
 
     /// <summary>

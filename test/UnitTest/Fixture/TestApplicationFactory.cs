@@ -1,6 +1,6 @@
 #nullable disable
 
-using System.Diagnostics.Metrics;
+using System.Diagnostics;
 using System.Threading;
 using Altinn.Platform.Storage.UnitTest.Utils;
 using Microsoft.AspNetCore.Hosting;
@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 namespace Altinn.Platform.Storage.UnitTest.Fixture;
 
@@ -37,32 +37,13 @@ public sealed class TestApplicationFactory<TEntryPoint> : WebApplicationFactory<
                 );
 
                 services.AddSingleton<RequestTracker>();
+                services.AddSingleton<IStartupFilter, TestTelemetry.RequestIdStartupFilter>();
 
-                ConcurrentList<MetricSnapshot> metricsList = [];
-                services.AddSingleton(sp =>
-                    ActivatorUtilities.CreateInstance<TestTelemetry>(sp, metricsList)
-                );
+                ConcurrentList<Activity> traces = [];
+                services.AddSingleton(new TestTelemetry(traces));
                 services
                     .AddOpenTelemetry()
-                    .WithMetrics(metrics =>
-                    {
-                        metrics.AddInMemoryExporter(metricsList);
-
-                        // A meter listener gets the meters of all test hosts in the process.
-                        // This view drops the meters that the IMeterFactory of a different host makes.
-                        ((IDeferredMeterProviderBuilder)metrics).Configure(
-                            (sp, meterProviderBuilder) =>
-                            {
-                                IMeterFactory meterFactory = sp.GetRequiredService<IMeterFactory>();
-                                meterProviderBuilder.AddView(instrument =>
-                                    instrument.Meter.Scope is null
-                                    || ReferenceEquals(instrument.Meter.Scope, meterFactory)
-                                        ? null
-                                        : MetricStreamConfiguration.Drop
-                                );
-                            }
-                        );
-                    });
+                    .WithTracing(tracing => tracing.AddInMemoryExporter(traces));
             }
         );
     }

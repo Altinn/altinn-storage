@@ -10,6 +10,7 @@ using System.Web;
 using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Helpers;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Exceptions;
@@ -41,6 +42,7 @@ namespace Altinn.Platform.Storage.Controllers;
 public class InstancesController : StorageControllerBase
 {
     private readonly IInstanceRepository _instanceRepository;
+    private readonly IInstanceScopeAuthorizer _scopeAuthorizer;
     private readonly IPartiesWithInstancesClient _partiesWithInstancesClient;
     private readonly ILogger _logger;
     private readonly IAuthorization _authorizationService;
@@ -49,7 +51,6 @@ public class InstancesController : StorageControllerBase
     private readonly GeneralSettings _generalSettings;
     private readonly IRegisterService _registerService;
     private readonly IApplicationService _applicationService;
-    private readonly IProcessAuthorizer _processAuthorizer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InstancesController"/> class
@@ -62,7 +63,7 @@ public class InstancesController : StorageControllerBase
     /// <param name="registerService">the instance register service.</param>
     /// <param name="applicationService">the application service.</param>
     /// <param name="settings">the general settings.</param>
-    /// <param name="processAuthorizer">the process authorizer.</param>
+    /// <param name="scopeAuthorizer">checks the API scopes of instantiation and search.</param>
     public InstancesController(
         IInstanceRepository instanceRepository,
         IPartiesWithInstancesClient partiesWithInstancesClient,
@@ -72,10 +73,11 @@ public class InstancesController : StorageControllerBase
         IRegisterService registerService,
         IApplicationService applicationService,
         IOptions<GeneralSettings> settings,
-        IProcessAuthorizer processAuthorizer
+        IInstanceScopeAuthorizer scopeAuthorizer
     )
     {
         _instanceRepository = instanceRepository;
+        _scopeAuthorizer = scopeAuthorizer;
         _partiesWithInstancesClient = partiesWithInstancesClient;
         _logger = logger;
         _storageBaseAndHost = $"{settings.Value.Hostname}/storage/api/v1/";
@@ -84,7 +86,6 @@ public class InstancesController : StorageControllerBase
         _registerService = registerService;
         _applicationService = applicationService;
         _generalSettings = settings.Value;
-        _processAuthorizer = processAuthorizer;
     }
 
     /// <summary>
@@ -121,6 +122,19 @@ public class InstancesController : StorageControllerBase
                 detail: "Both InstanceOwner.PartyId and InstanceOwnerIdentifier cannot be present at the same time.",
                 statusCode: StatusCodes.Status400BadRequest
             );
+        }
+
+        if (
+            // A search needs the built-in scopes, also with an app id. Apps' own scopes are not checked.
+            await _scopeAuthorizer.AuthorizeApplication(
+                null,
+                ScopeAccess.Read,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
         }
 
         bool hasSyncAdapterScope = _authorizationService.HasSyncAdapterScope();
@@ -287,7 +301,16 @@ public class InstancesController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        return await GetInstanceResponseAsync(instanceGuid, cancellationToken);
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceGuid,
+                [AuthorizationActions.Read],
+                ScopeAccess.Read,
+                includeElements: true,
+                cancellationToken,
+                syncAdapterBypass: true
+            );
+        return problem is null ? GetInstanceResponse(instance) : Problem(problem);
     }
 
     /// <summary>
@@ -318,7 +341,16 @@ public class InstancesController : StorageControllerBase
         CancellationToken cancellationToken
     )
     {
-        return await GetInstanceResponseAsync(instanceGuid, cancellationToken);
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstance(
+                instanceGuid,
+                [AuthorizationActions.Read],
+                ScopeAccess.Read,
+                includeElements: true,
+                cancellationToken,
+                syncAdapterBypass: true
+            );
+        return problem is null ? GetInstanceResponse(instance) : Problem(problem);
     }
 
     /// <summary>
@@ -374,6 +406,18 @@ public class InstancesController : StorageControllerBase
         if (appInfoProblem is not null)
         {
             return Problem(appInfoProblem);
+        }
+
+        if (
+            await _scopeAuthorizer.AuthorizeApplication(
+                appInfo.Id,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
+        {
+            return Problem(scopeProblem);
         }
 
         // Checking that user is authorized to instantiate.
@@ -550,9 +594,9 @@ public class InstancesController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Delete,
+                [AuthorizationActions.Delete],
+                ScopeAccess.Write,
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -698,9 +742,9 @@ public class InstancesController : StorageControllerBase
         List<string> updateProperties = [];
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Complete,
+                [AuthorizationActions.Complete],
+                ScopeAccess.Write,
                 includeElements: true,
                 cancellationToken
             );
@@ -820,9 +864,9 @@ public class InstancesController : StorageControllerBase
 
         (InstanceInternal instance, ProblemDetails problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Read,
+                [AuthorizationActions.Read],
+                ScopeAccess.Read,
                 includeElements: true,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -927,19 +971,26 @@ public class InstancesController : StorageControllerBase
             );
         }
 
+        // Only the app owner sets the substatus.
+        string org = User.GetOrg();
         InstanceInternal instance = await _instanceRepository.GetOne(
             instanceGuid,
             true,
             cancellationToken
         );
-        if (instance is null)
+        if (
+            await _authorizationService.AuthorizeScopes(
+                instance,
+                instanceGuid,
+                ScopeAccess.Write,
+                cancellationToken
+            ) is
+            { } scopeProblem
+        )
         {
-            return Problem(
-                InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}.")
-            );
+            return Problem(scopeProblem);
         }
 
-        string org = User.GetOrg();
         if (!instance.Org.Equals(org))
         {
             return Problem(AuthorizationProblems.Forbidden());
@@ -1065,19 +1116,14 @@ public class InstancesController : StorageControllerBase
             );
         }
 
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance is null)
-        {
-            return Problem(
-                InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}.")
+        (InstanceInternal instance, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                ScopeAccess.Write,
+                includeElements: true,
+                cancellationToken
             );
-        }
-
-        if (await _processAuthorizer.AuthorizePresentationTextsUpdate(instance) is { } problem)
+        if (problem is not null)
         {
             return Problem(problem);
         }
@@ -1195,22 +1241,15 @@ public class InstancesController : StorageControllerBase
             );
         }
 
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-        if (instance is null)
-        {
-            return Problem(
-                InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}.")
+        (_, ProblemDetails problem) =
+            await _authorizationService.GetAuthorizedInstanceForCurrentTask(
+                instanceGuid,
+                ScopeAccess.Write,
+                includeElements: true,
+                cancellationToken,
+                syncAdapterBypass: true
             );
-        }
-
-        if (
-            await _processAuthorizer.AuthorizeDataValuesUpdate(instance, syncAdapterBypass: true) is
-            { } problem
-        )
+        if (problem is not null)
         {
             return Problem(problem);
         }
@@ -1582,38 +1621,10 @@ public class InstancesController : StorageControllerBase
     }
 
     /// <summary>
-    /// Shared implementation of the instance read endpoints: authorizes the read, then returns the
-    /// instance as seen by the caller.
+    /// Shared response of the instance read endpoints: the authorized instance as seen by the caller.
     /// </summary>
-    private async Task<ActionResult<Instance>> GetInstanceResponseAsync(
-        Guid instanceGuid,
-        CancellationToken cancellationToken
-    )
+    private ActionResult<Instance> GetInstanceResponse(InstanceInternal instance)
     {
-        InstanceInternal instance = await _instanceRepository.GetOne(
-            instanceGuid,
-            true,
-            cancellationToken
-        );
-
-        if (instance is null)
-        {
-            return Problem(
-                InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}")
-            );
-        }
-
-        ProblemDetails problem = await _authorizationService.AuthorizeInstanceRequest(
-            instance,
-            AuthorizationActions.Read,
-            syncAdapterBypass: true,
-            cancellationToken
-        );
-        if (problem is not null)
-        {
-            return Problem(problem);
-        }
-
         Instance mappedInstance = instance.ToApiModel();
         bool isSyncAdapter = _authorizationService.HasSyncAdapterScope();
         if (User.GetOrg() != instance.Org && !isSyncAdapter)
