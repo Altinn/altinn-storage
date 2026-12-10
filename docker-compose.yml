@@ -22,7 +22,7 @@ services:
   #     dockerfile: Dockerfile
 
   altinn_platform_storage_postgres:
-    image: postgres:17
+    image: postgres:19
     container_name: storage_postgres
     restart: unless-stopped
     networks:
