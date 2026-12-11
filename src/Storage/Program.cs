@@ -18,7 +18,6 @@ using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Clients;
 using Altinn.Platform.Storage.Configuration;
 using Altinn.Platform.Storage.Extensions;
-using Altinn.Platform.Storage.Filters;
 using Altinn.Platform.Storage.Health;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Messages;
@@ -302,20 +301,9 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
         .AddPolicy(AuthzConstants.POLICY_STUDIO_DESIGNER, policy =>
             policy.Requirements.Add(new ClaimAccessRequirement("urn:altinn:app", "studio.designer"))
         )
-        .AddPolicy(AuthzConstants.POLICY_CORRESPONDENCE_SBLBRIDGE, policy =>
-            policy.Requirements.Add(new ScopeAccessRequirement("altinn:correspondence.sblbridge"))
-        )
         .AddPolicy(AuthzConstants.POLICY_PLATFORM_FILE_SCAN, policy =>
             policy.Requirements.Add(new PlatformAccessTokenAppRequirement("platform", "file-scan"))
         );
-
-    services.AddSingleton<ClientIpCheckActionFilterAttribute>(container =>
-    {
-        return new ClientIpCheckActionFilterAttribute()
-        {
-            Safelist = generalSettings.MigrationIpWhiteList,
-        };
-    });
 
     services.AddHttpContextAccessor();
     services.AddSingleton<IClaimsPrincipalProvider, ClaimsPrincipalProvider>();
@@ -343,8 +331,6 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
     services.AddSingleton<IApplicationService, ApplicationService>();
     services.AddSingleton<IA2OndemandFormattingService, A2OndemandFormattingService>();
 
-    services.AddHttpClient<IPartiesWithInstancesClient, PartiesWithInstancesClient>();
-    services.AddHttpClient<ICorrespondenceClient, CorrespondenceClient>();
     services.AddHttpClient<IOnDemandClient, OnDemandClient>();
     services.AddHttpClient<IPdfGeneratorClient, PdfGeneratorClient>();
     services.AddHttpClient<IOrganisationRepository, AltinnCdnOrganisationRepository>(client =>

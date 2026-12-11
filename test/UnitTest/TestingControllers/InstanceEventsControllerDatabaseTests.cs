@@ -125,7 +125,6 @@ public sealed class InstanceEventsControllerDatabaseTests : IAsyncLifetime
                 builder.ConfigureTestServices(services =>
                 {
                     services.AddSingleton(new Mock<IKeyVaultClientWrapper>().Object);
-                    services.AddSingleton(new Mock<IPartiesWithInstancesClient>().Object);
                     services.AddSingleton(new Mock<IMessageBus>().Object);
                     services.AddSingleton<IPDP, PepWithPDPAuthorizationMockSI>();
                     services.AddSingleton<
