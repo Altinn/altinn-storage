@@ -509,7 +509,7 @@ public class MessageBoxInstancesController : StorageControllerBase
         {
             instance.Status.IsHardDeleted = true;
             instance.Status.IsSoftDeleted = true;
-            instance.Status.HardDeleted = now;
+            instance.Status.HardDeleted ??= now;
             instance.Status.SoftDeleted ??= now;
             updateProperties.Add(nameof(instance.Status.IsHardDeleted));
             updateProperties.Add(nameof(instance.Status.HardDeleted));
