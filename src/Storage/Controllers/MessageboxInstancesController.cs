@@ -210,16 +210,11 @@ public class MessageBoxInstancesController : StorageControllerBase
             cancellationToken
         );
 
-        if (instance == null)
+        if (instance == null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return Problem(
                 InstanceProblems.InstanceNotFound($"Could not find instance {instanceGuid}")
             );
-        }
-
-        if (_authorizationService.GetHardDeletedProblem(instance) is { } hardDeletedProblem)
-        {
-            return Problem(hardDeletedProblem);
         }
 
         bool includeInstantiate = false;

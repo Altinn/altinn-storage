@@ -1596,7 +1596,7 @@ public class InstancesController : StorageControllerBase
             cancellationToken
         );
 
-        if (instance is null)
+        if (instance is null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return Problem(
                 InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}")

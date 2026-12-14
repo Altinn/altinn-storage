@@ -515,6 +515,76 @@ public class InstancesControllerTests : IAsyncLifetime
         Assert.Equal(expectedStatus, response.StatusCode);
     }
 
+    /// <summary>
+    /// Test case: A user reads a hard-deleted instance after the grace period, and an instance that does not
+    /// exist.
+    /// Expected: The two answers are the same apart from the instance guid, so that the user cannot tell
+    /// that the instance existed.
+    /// </summary>
+    [Fact]
+    public async Task Get_HardDeletedInstanceAfterGracePeriod_SameProblemAsMissingInstance()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        Guid missingInstanceGuid = Guid.NewGuid();
+        InstanceInternal instance = new()
+        {
+            Id = instanceGuid,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "ttd/hard-deleted",
+            Org = "ttd",
+            Versions = new StorageVersions(1, 1),
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                HardDeleted = DateTime.UtcNow.AddDays(-1),
+            },
+            Data = [],
+        };
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdpMock = CreatePdpMock("Permit");
+        HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"{BasePath}/1337/{instanceGuid}");
+        HttpResponseMessage missingResponse = await client.GetAsync(
+            $"{BasePath}/1337/{missingInstanceGuid}"
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+        Assert.Equal(
+            missingResponse.Content.Headers.ContentType?.MediaType,
+            response.Content.Headers.ContentType?.MediaType
+        );
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        ProblemDetails missingProblem =
+            await missingResponse.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem?.Type);
+        Assert.Equal(missingProblem?.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal(
+            missingProblem.Detail.Replace(missingInstanceGuid.ToString(), instanceGuid.ToString()),
+            problem.Detail
+        );
+        pdpMock.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+    }
+
     private static Mock<IPDP> CreatePdpMock(string decision)
     {
         Mock<IPDP> pdpMock = new();

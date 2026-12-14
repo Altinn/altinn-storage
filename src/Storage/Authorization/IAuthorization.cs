@@ -164,16 +164,14 @@ public interface IAuthorization
     public bool IsCalledByApp(InstanceInternal instance);
 
     /// <summary>
-    /// The problem to answer with when <paramref name="instance"/> is hard deleted and the current user no
-    /// longer may reach it. Users keep access for
-    /// <see cref="Configuration.GeneralSettings.HardDeletedInstanceUserAccessMinutes"/> after the deletion,
-    /// so that the app can show the receipt. The service owner that owns the app and the sync adapter keep
-    /// access until the cleanup removes the instance.
+    /// Whether <paramref name="instance"/> is hard deleted and the current user no longer may reach it. Users
+    /// keep access for <see cref="Configuration.GeneralSettings.HardDeletedInstanceUserAccessMinutes"/> after
+    /// the deletion, so that the app can show the receipt. The service owner that owns the app and the sync
+    /// adapter keep access until the cleanup removes the instance. Endpoints answer such an instance as they
+    /// answer an instance that does not exist, before they check authorization, so that a caller learns
+    /// neither its owner nor that it existed.
     /// </summary>
-    /// <returns>
-    /// Null when the user may reach the instance, otherwise the same 404 as for an instance that does not exist.
-    /// </returns>
-    public ProblemDetails? GetHardDeletedProblem(InstanceInternal instance);
+    public bool HasHardDeletedAccessEnded(InstanceInternal instance);
 
     /// <summary>
     /// Sends in a request and get response with result of the request
