@@ -44,6 +44,9 @@ namespace Altinn.Platform.Storage.UnitTest.TestingControllers;
 /// </summary>
 public class ProcessControllerTest : IAsyncLifetime
 {
+    private const string AuthInfoRequestUri =
+        "storage/api/v1/instances/1337/20b1353e-91cf-44d6-8ff7-f68993638ffe/process/authinfo";
+
     private readonly TestApplicationFactory<ProcessController> _factory = new();
 
     private async Task<HttpResponseMessage> SendUpdateRequest(
@@ -207,6 +210,73 @@ public class ProcessControllerTest : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task GetForAuth_PlatformAccessTokenFromAuthorization_ReturnsAuthInfo()
+    {
+        HttpClient client = GetAuthInfoTestClient();
+
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AuthInfo authInfo = JsonConvert.DeserializeObject<AuthInfo>(
+            await response.Content.ReadAsStringAsync()
+        ) ?? throw new Exception("Failed to deserialize response content");
+        Assert.Equal("tdd/endring-av-navn", authInfo.AppId);
+        Assert.Equal("Task_2", authInfo.Process.CurrentTask.ElementId);
+    }
+
+    [Fact]
+    public async Task GetForAuth_NoToken_ReturnsUnauthorized()
+    {
+        HttpClient client = GetTestClient();
+
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_PlatformAccessTokenFromOtherApp_ReturnsUnauthorized()
+    {
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Add(
+            "PlatformAccessToken",
+            PrincipalUtil.GetAccessToken("platform", "file-scan")
+        );
+
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_UserTokenWithoutPlatformAccessToken_ReturnsForbidden()
+    {
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetForAuth_ServiceOwnerTokenWithoutPlatformAccessToken_ReturnsForbidden()
+    {
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetOrgToken("tdd", scope: "altinn:serviceowner/instances.read")
+        );
+
+        using HttpResponseMessage response = await client.GetAsync(AuthInfoRequestUri);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Theory]
     [InlineData(1337, HttpStatusCode.OK)]
     [InlineData(1606, HttpStatusCode.NotFound)]
@@ -215,7 +285,7 @@ public class ProcessControllerTest : IAsyncLifetime
         HttpStatusCode expected
     )
     {
-        HttpClient client = GetTestClient();
+        HttpClient client = GetAuthInfoTestClient();
 
         using HttpResponseMessage response = await client.GetAsync(
             $"storage/api/v1/instances/{routePartyId}/ba577e7f-3dfd-4ff6-b659-350308a47348/process/authinfo"
@@ -227,7 +297,7 @@ public class ProcessControllerTest : IAsyncLifetime
     [Fact]
     public async Task GetForAuth_MissingInstance_NamesOnlyTheGuid()
     {
-        HttpClient client = GetTestClient();
+        HttpClient client = GetAuthInfoTestClient();
         Guid instanceGuid = Guid.NewGuid();
 
         using HttpResponseMessage response = await client.GetAsync(
@@ -2216,6 +2286,16 @@ public class ProcessControllerTest : IAsyncLifetime
         ) ?? throw new Exception("Failed to deserialize response content");
         Assert.Equal(StatusCodes.Status412PreconditionFailed, problem.Status);
         Assert.Equal(expectedProblemType, problem.Type);
+    }
+
+    private HttpClient GetAuthInfoTestClient()
+    {
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Add(
+            "PlatformAccessToken",
+            PrincipalUtil.GetAccessToken("platform", "authorization")
+        );
+        return client;
     }
 
     private HttpClient GetTestClient(
