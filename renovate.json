@@ -9,6 +9,12 @@
       "matchDatasources": ["nuget"],
       "matchPackageNames": ["PDFsharp"],
       "allowedVersions": "<6.5.0"
+    },
+    {
+      "description": "Verify.Http 8.0.0 and later depend on Verify 33, whose NuGet packages moved from MIT to the Open Source Maintenance Fee EULA and fail the build without a sponsorship or exemption declaration. Hold at 7.x until a licensing decision is made.",
+      "matchDatasources": ["nuget"],
+      "matchPackageNames": ["Verify.Http"],
+      "allowedVersions": "<8.0.0"
     }
   ],
   "customManagers": [

@@ -171,6 +171,38 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, responseMessage.StatusCode);
     }
 
+    /// <summary>
+    /// Scenario:
+    ///   Get an instance that does not exist.
+    /// Expected result:
+    ///   The instance_not_found problem.
+    /// </summary>
+    [Fact]
+    public async Task GetMessageBoxInstance_RequestsNonExistentInstance_ReturnsInstanceNotFoundProblem()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        string instanceId = $"1337/{instanceGuid}";
+
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync(
+            $"{BasePath}/sbl/instances/{instanceId}?language=en"
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem.Type);
+        Assert.Equal($"Could not find instance {instanceGuid}", problem.Detail);
+    }
+
     [Fact]
     public async Task GetMessageBoxInstance_ArchivedInstanceCanBeCopied_UserHaveRights_InstanceIsSuccessfullyMappedAndReturned()
     {
@@ -314,6 +346,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
         // The instance was deleted long ago, so the user gets the same answer as for a missing instance.
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
         Assert.Equal("instance_not_found", problem?.Type);
     }
@@ -598,7 +631,9 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         Mock<IApplicationService> applicationService = new();
         applicationService
             .Setup(x => x.GetApplicationOrErrorAsync(It.IsAny<string>()))
-            .ReturnsAsync((null, new ServiceError(500, "Something went wrong")));
+            .ReturnsAsync(
+                (null, new ProblemDetails { Status = 500, Detail = "Something went wrong" })
+            );
 
         HttpClient client = GetTestClient(applicationServiceMock: applicationService);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
@@ -636,7 +671,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
         Mock<IApplicationService> applicationService = new();
         applicationService
             .Setup(x => x.GetApplicationOrErrorAsync(It.IsAny<string>()))
-            .ReturnsAsync((null, new ServiceError(404, "Not found")));
+            .ReturnsAsync((null, InstanceProblems.ApplicationNotFound("ttd/app")));
 
         HttpClient client = GetTestClient(applicationServiceMock: applicationService);
         string token = PrincipalUtil.GetToken(1337, 1337);
@@ -1968,10 +2003,14 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
                     CancellationToken.None
                 );
 
-        ConflictObjectResult conflict = Assert.IsType<ConflictObjectResult>(result);
+        ProblemDetails problem = await ProblemAsserts.AssertProblemAsync(
+            result,
+            StatusCodes.Status409Conflict
+        );
+        Assert.Equal("process_status_conflict", problem.Type);
         Assert.Contains(
             currentStatus.ToString().ToLowerInvariant(),
-            Assert.IsType<string>(conflict.Value),
+            problem.Detail,
             StringComparison.Ordinal
         );
         instanceEventRepository.VerifyNoOtherCalls();
