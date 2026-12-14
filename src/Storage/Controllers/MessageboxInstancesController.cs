@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Altinn.Platform.Storage.Authorization;
+using Altinn.Platform.Storage.Authorization.Scopes;
 using Altinn.Platform.Storage.Helpers;
 using Altinn.Platform.Storage.Interface.Enums;
 using Altinn.Platform.Storage.Interface.Models;
@@ -287,9 +288,10 @@ public class MessageBoxInstancesController : StorageControllerBase
     )
     {
         (_, ProblemDetails? problem) = await _authorizationService.GetAuthorizedInstance(
-            instanceOwnerPartyId,
             instanceGuid,
-            AuthorizationActions.Read,
+            [AuthorizationActions.Read],
+            // Reached only through API Management with an SblAccess subscription.
+            ScopeAccess.Excluded,
             includeElements: false,
             CancellationToken.None,
             syncAdapterBypass: true
@@ -367,9 +369,10 @@ public class MessageBoxInstancesController : StorageControllerBase
     {
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Delete,
+                [AuthorizationActions.Delete],
+                // Reached only through API Management with an SblAccess subscription.
+                ScopeAccess.Excluded,
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true
@@ -472,9 +475,10 @@ public class MessageBoxInstancesController : StorageControllerBase
     {
         (InstanceInternal? instance, ProblemDetails? problem) =
             await _authorizationService.GetAuthorizedInstance(
-                instanceOwnerPartyId,
                 instanceGuid,
-                AuthorizationActions.Delete,
+                [AuthorizationActions.Delete],
+                // Reached only through API Management with an SblAccess subscription.
+                ScopeAccess.Excluded,
                 includeElements: false,
                 cancellationToken,
                 syncAdapterBypass: true

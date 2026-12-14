@@ -112,4 +112,18 @@ public sealed class InstanceInternal
     /// </remarks>
     [TextJson.JsonIgnore]
     public long InternalId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the actions <see cref="Authorization.IAuthorization"/> checked on the instance's current task
+    /// since the instance was loaded, and whether the caller is authorized for each. An action that Altinn
+    /// Authorization gave no decision on is not authorized. Altinn Authorization decides several actions in one
+    /// request, so this can hold more than the one action an endpoint needed. When Storage authorizes without
+    /// asking Altinn Authorization, such as for the sync adapter or the app that owns the instance, every action
+    /// it checked is authorized.
+    /// </summary>
+    /// <remarks>
+    /// It describes the current request's caller, so it is never stored or returned.
+    /// </remarks>
+    [TextJson.JsonIgnore]
+    public Dictionary<string, bool> CheckedActions { get; set; } = new(StringComparer.Ordinal);
 }
