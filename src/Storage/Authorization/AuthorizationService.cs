@@ -237,6 +237,11 @@ public class AuthorizationService(
         string? task = null
     )
     {
+        if (HasHardDeletedAccessEnded(instance))
+        {
+            return HardDeletedNotFound(instance);
+        }
+
         string org = instance.Org;
         string app = instance.AppId.Split('/')[1];
         int instanceOwnerPartyId = int.Parse(instance.InstanceOwner.PartyId);
@@ -288,7 +293,8 @@ public class AuthorizationService(
         );
 
         // Altinn Authorization looks a missing instance up in Storage and cannot decide, so it is not asked.
-        if (instance is null)
+        // A hard-deleted instance that the user no longer may reach gets the same answer as a missing one.
+        if (instance is null || HasHardDeletedAccessEnded(instance))
         {
             return (null, AuthorizationProblems.NotFound(instanceOwnerPartyId, instanceGuid));
         }
@@ -320,6 +326,11 @@ public class AuthorizationService(
         if (instance is null)
         {
             return AuthorizationProblems.Forbidden();
+        }
+
+        if (HasHardDeletedAccessEnded(instance))
+        {
+            return HardDeletedNotFound(instance);
         }
 
         ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
@@ -453,6 +464,11 @@ public class AuthorizationService(
         if (actions.Count == 0)
         {
             return AuthorizationProblems.Forbidden();
+        }
+
+        if (HasHardDeletedAccessEnded(instance))
+        {
+            return HardDeletedNotFound(instance);
         }
 
         ClaimsPrincipal user = _claimsPrincipalProvider.GetUser();
@@ -998,4 +1014,37 @@ public class AuthorizationService(
     /// <inheritdoc />
     public bool IsCalledByApp(InstanceInternal instance) =>
         _claimsPrincipalProvider.GetUser().GetOrg() is { } org && org == instance.Org;
+
+    /// <inheritdoc />
+    public bool HasHardDeletedAccessEnded(InstanceInternal instance)
+    {
+        if (instance?.Status is not { IsHardDeleted: true } status)
+        {
+            return false;
+        }
+
+        if (IsCalledByApp(instance) || HasSyncAdapterScope())
+        {
+            return false;
+        }
+
+        return status.HardDeleted is not { } hardDeleted
+            || DateTime.UtcNow
+                >= AsUtc(hardDeleted).AddMinutes(_settings.HardDeletedInstanceUserAccessMinutes);
+    }
+
+    /// <summary>
+    /// The 404 for a hard-deleted instance that the user no longer may reach. It names only the instance
+    /// guid, so that it tells nothing about the owner of the instance.
+    /// </summary>
+    private static ProblemDetails HardDeletedNotFound(InstanceInternal instance) =>
+        InstanceProblems.InstanceNotFound($"Unable to find any instance with id: {instance.Id}.");
+
+    /// <summary>
+    /// Storage writes its timestamps in UTC, so a timestamp without a kind is read as UTC.
+    /// </summary>
+    private static DateTime AsUtc(DateTime timestamp) =>
+        timestamp.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)
+            : timestamp.ToUniversalTime();
 }

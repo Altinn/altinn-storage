@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Altinn.Authorization.ABAC.Xacml.JsonProfile;
 using Altinn.Common.PEP.Interfaces;
 using Altinn.Platform.Storage.Authorization;
 using Altinn.Platform.Storage.Configuration;
@@ -1381,6 +1382,96 @@ public class InstanceMutationsControllerUnitTests
                 ),
             Times.Never
         );
+    }
+
+    [Fact]
+    public async Task CommitMutation_DeleteInstanceHard_HardDeletedAfterGracePeriod_SameAnswerAsMissingInstance()
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instanceInternal = CreateAggregateInstanceInternal(instanceGuid, []);
+        instanceInternal.Status = new InstanceStatus
+        {
+            IsHardDeleted = true,
+            IsSoftDeleted = true,
+            HardDeleted = DateTime.UtcNow.AddDays(-1),
+        };
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            instanceInternal,
+            CreateAggregateApplication(),
+            """
+            {
+              "deleteInstance": {
+                "hard": true
+              }
+            }
+            """
+        );
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        ObjectResult objectResult = Assert.IsAssignableFrom<ObjectResult>(result.Result);
+        ProblemDetails problem = Assert.IsAssignableFrom<ProblemDetails>(objectResult.Value);
+        ProblemDetails missingProblem = AuthorizationProblems.NotFound(555, instanceGuid);
+        Assert.Equal(StatusCodes.Status404NotFound, objectResult.StatusCode);
+        Assert.Equal(missingProblem.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal(missingProblem.Detail, problem.Detail);
+        fixture.Pdp.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+        InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
+    }
+
+    [Fact]
+    public async Task CommitMutation_DeleteInstanceHard_HardDeletedWithinGracePeriod_KeepsHardDeletedTime()
+    {
+        Guid instanceGuid = Guid.NewGuid();
+        DateTime hardDeleted = DateTime.UtcNow.AddMinutes(-5);
+        InstanceMutationCommit capturedMutation = null;
+        InstanceInternal instanceInternal = CreateAggregateInstanceInternal(instanceGuid, []);
+        instanceInternal.Status = new InstanceStatus
+        {
+            IsHardDeleted = true,
+            IsSoftDeleted = true,
+            HardDeleted = hardDeleted,
+            SoftDeleted = hardDeleted,
+        };
+        AggregateMutationFixture fixture = CreateAggregateMutationFixture(
+            instanceGuid,
+            instanceInternal,
+            CreateAggregateApplication(),
+            """
+            {
+              "deleteInstance": {
+                "hard": true
+              }
+            }
+            """
+        );
+        SetupCapturingMutationRepository(fixture, instanceGuid, mutation =>
+            capturedMutation = mutation
+        );
+
+        ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
+            555,
+            instanceGuid,
+            CancellationToken.None
+        );
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.NotNull(capturedMutation);
+        Assert.Equal(hardDeleted, capturedMutation.InstanceUpdates.Status.HardDeleted);
+        fixture.Pdp.VerifyAsked(AuthorizationActions.Delete, Times.Once());
     }
 
     [Fact]

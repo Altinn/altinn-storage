@@ -136,7 +136,10 @@ public class ProcessController : StorageControllerBase
             cancellationToken
         );
 
-        if (existingInstance is null)
+        if (
+            existingInstance is null
+            || _authorizationService.HasHardDeletedAccessEnded(existingInstance)
+        )
         {
             return NotFound();
         }
@@ -295,7 +298,10 @@ public class ProcessController : StorageControllerBase
             cancellationToken
         );
 
-        if (existingInstance is null)
+        if (
+            existingInstance is null
+            || _authorizationService.HasHardDeletedAccessEnded(existingInstance)
+        )
         {
             return NotFound();
         }

@@ -466,6 +466,387 @@ public class InstancesControllerTests : IAsyncLifetime
         Assert.Equal("authorization_unavailable", problem?.Type);
     }
 
+    /// <summary>
+    /// Test case: A caller reads a hard-deleted instance some minutes after the deletion.
+    /// Expected: Users can read it while the grace period lasts, so that the app can show the receipt,
+    /// and get 404 after it. The service owner that owns the app can always read it.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 5, HttpStatusCode.OK)]
+    [InlineData(false, 11, HttpStatusCode.NotFound)]
+    [InlineData(true, 11, HttpStatusCode.OK)]
+    public async Task Get_HardDeletedInstance_UserAccessEndsAfterGracePeriod(
+        bool serviceOwner,
+        int minutesSinceDeletion,
+        HttpStatusCode expectedStatus
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        InstanceInternal instance = new()
+        {
+            Id = instanceGuid,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "ttd/hard-deleted",
+            Org = "ttd",
+            Versions = new StorageVersions(1, 1),
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                HardDeleted = DateTime.UtcNow.AddMinutes(-minutesSinceDeletion),
+            },
+            Data = [],
+        };
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdpMock = CreatePdpMock("Permit");
+        HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+        string token = serviceOwner
+            ? PrincipalUtil.GetOrgToken("ttd", scope: "altinn:serviceowner/instances.read")
+            : PrincipalUtil.GetToken(3, 1337, 3);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"{BasePath}/1337/{instanceGuid}");
+
+        // Assert
+        Assert.Equal(expectedStatus, response.StatusCode);
+    }
+
+    /// <summary>
+    /// Test case: A user reads a hard-deleted instance after the grace period, and an instance that does not
+    /// exist.
+    /// Expected: The two answers are the same apart from the instance guid, so that the user cannot tell
+    /// that the instance existed.
+    /// </summary>
+    [Fact]
+    public async Task Get_HardDeletedInstanceAfterGracePeriod_SameProblemAsMissingInstance()
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        Guid missingInstanceGuid = Guid.NewGuid();
+        InstanceInternal instance = new()
+        {
+            Id = instanceGuid,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "ttd/hard-deleted",
+            Org = "ttd",
+            Versions = new StorageVersions(1, 1),
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                HardDeleted = DateTime.UtcNow.AddDays(-1),
+            },
+            Data = [],
+        };
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        Mock<IPDP> pdpMock = CreatePdpMock("Permit");
+        HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"{BasePath}/1337/{instanceGuid}");
+        HttpResponseMessage missingResponse = await client.GetAsync(
+            $"{BasePath}/1337/{missingInstanceGuid}"
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+        Assert.Equal(
+            missingResponse.Content.Headers.ContentType?.MediaType,
+            response.Content.Headers.ContentType?.MediaType
+        );
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        ProblemDetails missingProblem =
+            await missingResponse.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem?.Type);
+        Assert.Equal(missingProblem?.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal(
+            missingProblem.Detail.Replace(missingInstanceGuid.ToString(), instanceGuid.ToString()),
+            problem.Detail
+        );
+        pdpMock.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+    }
+
+    /// <summary>
+    /// The endpoints that load an instance before they check authorization, including every delete path.
+    /// {0} is the instance owner party id and {1} the instance guid.
+    /// </summary>
+    public static TheoryData<string, string, string> HardDeletedInstanceEndpoints =>
+        new()
+        {
+            { "GET", "storage/api/v1/instances/{0}/{1}", null },
+            { "GET", "storage/api/v1/sbl/instances/{0}/{1}", null },
+            {
+                "PUT",
+                "storage/api/v1/instances/{0}/{1}/presentationtexts",
+                "{\"texts\":{\"key\":\"value\"}}"
+            },
+            {
+                "PUT",
+                "storage/api/v1/instances/{0}/{1}/datavalues",
+                "{\"values\":{\"key\":\"value\"}}"
+            },
+            {
+                "PUT",
+                "storage/api/v1/instances/{0}/{1}/process",
+                "{\"currentTask\":{\"elementId\":\"Task_2\",\"altinnTaskType\":\"data\"}}"
+            },
+            {
+                "PUT",
+                "storage/api/v1/instances/{0}/{1}/process/instanceandevents",
+                "{\"state\":{\"currentTask\":{\"elementId\":\"Task_2\",\"altinnTaskType\":\"data\"}}}"
+            },
+            { "POST", "storage/api/v1/instances/{0}/{1}/lock", "{\"ttlSeconds\":60}" },
+            { "DELETE", "storage/api/v1/instances/{0}/{1}", null },
+            { "DELETE", "storage/api/v1/instances/{0}/{1}?hard=true", null },
+            { "DELETE", "storage/api/v1/sbl/instances/{0}/{1}", null },
+            { "DELETE", "storage/api/v1/sbl/instances/{0}/{1}?hard=true", null },
+            { "DELETE", "storage/api/v1/instances/{0}/{1}/data/" + Guid.Empty, null },
+        };
+
+    /// <summary>
+    /// Test case: A user calls an endpoint on a hard-deleted instance after the grace period, and on an
+    /// instance that does not exist.
+    /// Expected: The two answers are the same apart from the instance guid, and Altinn Authorization is not
+    /// asked, so that the user cannot tell that the instance existed or who owned it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HardDeletedInstanceEndpoints))]
+    public async Task HardDeletedInstanceAfterGracePeriod_SameAnswerAsMissingInstance(
+        string method,
+        string pathTemplate,
+        string body
+    )
+    {
+        // The owner of the instance asks, and a user that asks with another party than the owner.
+        foreach (int partyId in new[] { 1337, 1000 })
+        {
+            // Arrange
+            Guid instanceGuid = Guid.NewGuid();
+            Guid missingInstanceGuid = Guid.NewGuid();
+            Mock<IInstanceRepository> repository = new();
+            repository
+                .Setup(r => r.GetOne(instanceGuid, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateHardDeletedInstance(instanceGuid, DateTime.UtcNow.AddDays(-1)));
+            Mock<IPDP> pdpMock = CreatePdpMock("Permit");
+            HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                PrincipalUtil.GetToken(3, partyId, 3)
+            );
+
+            // Act
+            HttpResponseMessage response = await client.SendAsync(
+                CreateRequest(method, string.Format(pathTemplate, partyId, instanceGuid), body)
+            );
+            HttpResponseMessage missingResponse = await client.SendAsync(
+                CreateRequest(
+                    method,
+                    string.Format(pathTemplate, partyId, missingInstanceGuid),
+                    body
+                )
+            );
+
+            // Assert
+            Assert.Equal(HttpStatusCode.NotFound, missingResponse.StatusCode);
+            Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+            Assert.Equal(
+                missingResponse.Content.Headers.ContentType?.MediaType,
+                response.Content.Headers.ContentType?.MediaType
+            );
+            ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+            ProblemDetails missingProblem =
+                await missingResponse.Content.ReadFromJsonAsync<ProblemDetails>();
+            Assert.Equal(missingProblem.Type, problem.Type);
+            Assert.Equal(missingProblem.Title, problem.Title);
+            Assert.Equal(missingProblem.Status, problem.Status);
+            Assert.Equal(
+                missingProblem.Detail?.Replace(
+                    missingInstanceGuid.ToString(),
+                    instanceGuid.ToString()
+                ),
+                problem.Detail
+            );
+            if (partyId != 1337)
+            {
+                Assert.DoesNotContain("1337", await response.Content.ReadAsStringAsync());
+            }
+
+            pdpMock.Verify(
+                pdp =>
+                    pdp.GetDecisionForRequest(
+                        It.IsAny<XacmlJsonRequestRoot>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        }
+    }
+
+    /// <summary>
+    /// Test case: A user calls an endpoint on a hard-deleted instance within the grace period, and Altinn
+    /// Authorization denies the request.
+    /// Expected: The endpoint asks Altinn Authorization and answers 403, as for any instance.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HardDeletedInstanceEndpoints))]
+    public async Task HardDeletedInstanceWithinGracePeriod_IsAuthorizedAsUsual(
+        string method,
+        string pathTemplate,
+        string body
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateHardDeletedInstance(instanceGuid, DateTime.UtcNow.AddMinutes(-5)));
+        Mock<IPDP> pdpMock = CreatePdpMock("Deny");
+        HttpClient client = GetTestClient(repository, pdpMock: pdpMock);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.SendAsync(
+            CreateRequest(method, string.Format(pathTemplate, 1337, instanceGuid), body)
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        pdpMock.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.AtLeastOnce()
+        );
+    }
+
+    /// <summary>
+    /// Test case: A user deletes a hard-deleted instance again within the grace period, softly or hard,
+    /// through the instance or the messagebox endpoint.
+    /// Expected: The delete succeeds as for any hard-deleted instance, and keeps the time of the first
+    /// hard delete, so that a repeated delete does not extend the grace period.
+    /// </summary>
+    [Theory]
+    [InlineData("storage/api/v1/instances/1337/{0}")]
+    [InlineData("storage/api/v1/instances/1337/{0}?hard=true")]
+    [InlineData("storage/api/v1/sbl/instances/1337/{0}")]
+    [InlineData("storage/api/v1/sbl/instances/1337/{0}?hard=true")]
+    public async Task Delete_HardDeletedInstanceWithinGracePeriod_KeepsHardDeletedTime(
+        string pathTemplate
+    )
+    {
+        // Arrange
+        Guid instanceGuid = Guid.NewGuid();
+        DateTime hardDeleted = DateTime.UtcNow.AddMinutes(-5);
+        InstanceInternal instance = CreateHardDeletedInstance(instanceGuid, hardDeleted);
+        DateTime? storedHardDeleted = null;
+        Mock<IInstanceRepository> repository = new();
+        repository
+            .Setup(r => r.GetOne(instanceGuid, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(instance);
+        repository
+            .Setup(r =>
+                r.Update(
+                    It.IsAny<InstanceInternal>(),
+                    It.IsAny<List<string>>(),
+                    It.IsAny<int?>(),
+                    It.IsAny<int?>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<InstanceInternal, List<string>, int?, int?, CancellationToken>(
+                (updated, _, _, _, _) => storedHardDeleted = updated.Status.HardDeleted
+            )
+            .ReturnsAsync(
+                (InstanceInternal updated, List<string> _, int? _, int? _, CancellationToken _) =>
+                    updated
+            );
+        Mock<IApplicationService> applicationService = new();
+        applicationService
+            .Setup(x => x.GetApplicationOrErrorAsync(It.IsAny<string>()))
+            .ReturnsAsync((new Application(), null));
+        HttpClient client = GetTestClient(
+            repository,
+            applicationService: applicationService,
+            pdpMock: CreatePdpMock("Permit")
+        );
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.DeleteAsync(
+            string.Format(pathTemplate, instanceGuid)
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(hardDeleted, storedHardDeleted);
+    }
+
+    private static InstanceInternal CreateHardDeletedInstance(
+        Guid instanceGuid,
+        DateTime hardDeleted
+    ) =>
+        new()
+        {
+            Id = instanceGuid,
+            InternalId = 1,
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            AppId = "ttd/hard-deleted",
+            Org = "ttd",
+            Versions = new StorageVersions(1, 1),
+            Process = new ProcessState
+            {
+                CurrentTask = new ProcessElementInfo
+                {
+                    ElementId = "Task_1",
+                    AltinnTaskType = "data",
+                },
+            },
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                IsSoftDeleted = true,
+                HardDeleted = hardDeleted,
+                SoftDeleted = hardDeleted,
+            },
+            Data = [],
+        };
+
+    private static HttpRequestMessage CreateRequest(string method, string path, string body) =>
+        new(new HttpMethod(method), path)
+        {
+            Content = body is null
+                ? null
+                : new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+
     private static Mock<IPDP> CreatePdpMock(string decision)
     {
         Mock<IPDP> pdpMock = new();

@@ -324,7 +324,7 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
     /// Expected result:
     ///   It should not be possible to restore a hard deleted instance
     /// Success criteria:
-    ///   Response status is NotFound and the body contains correct reason.
+    ///   Response status is NotFound, as for an instance that does not exist.
     /// </summary>
     [Fact]
     public async Task Undelete_AttemptToRestoreHardDeletedInstance_ReturnsNotFound()
@@ -344,9 +344,104 @@ public class MessageBoxInstancesControllerTests : IAsyncLifetime
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        // The instance was deleted long ago, so the user gets the same answer as for a missing instance.
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
-        Assert.Equal("Instance was permanently deleted and cannot be restored.", problem.Detail);
+        Assert.Equal("instance_not_found", problem?.Type);
+    }
+
+    /// <summary>
+    /// Scenario:
+    ///   A user of another party than the owner tries to restore an instance that was hard deleted long
+    ///   ago, and one that does not exist.
+    /// Expected result:
+    ///   The same not found problem for both, naming the party in the request and not the owner.
+    /// </summary>
+    [Fact]
+    public async Task Undelete_HardDeletedInstanceOfAnotherParty_SameProblemAsMissingInstance()
+    {
+        // Arrange
+        const string HardDeletedGuid = "f888c42b-8749-41d6-8048-8fc28c70beaa";
+        const string MissingGuid = "4be22ede-a16c-4a93-be7f-c529788d6a4c";
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(1, 1000, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.PutAsync(
+            $"{BasePath}/sbl/instances/1000/{HardDeletedGuid}/undelete",
+            null
+        );
+        HttpResponseMessage missingResponse = await client.PutAsync(
+            $"{BasePath}/sbl/instances/1000/{MissingGuid}/undelete",
+            null
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(
+            "application/problem+json",
+            missingResponse.Content.Headers.ContentType?.MediaType
+        );
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        ProblemDetails missingProblem =
+            await missingResponse.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem.Type);
+        Assert.Equal(missingProblem.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal(
+            $"Unable to find any instance with id: 1000/{HardDeletedGuid}.",
+            problem.Detail
+        );
+        Assert.Equal(
+            $"Unable to find any instance with id: 1000/{MissingGuid}.",
+            missingProblem.Detail
+        );
+    }
+
+    /// <summary>
+    /// Scenario:
+    ///   A user gets an instance that was hard deleted long ago, and one that does not exist.
+    /// Expected result:
+    ///   The same not found problem for both.
+    /// </summary>
+    [Fact]
+    public async Task GetMessageBoxInstance_HardDeletedAfterGracePeriod_SameProblemAsMissingInstance()
+    {
+        // Arrange
+        const string HardDeletedGuid = "f888c42b-8749-41d6-8048-8fc28c70beaa";
+        const string MissingGuid = "4be22ede-a16c-4a93-be7f-c529788d6a4c";
+        HttpClient client = GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            PrincipalUtil.GetToken(3, 1337, 3)
+        );
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync(
+            $"{BasePath}/sbl/instances/1337/{HardDeletedGuid}?language=en"
+        );
+        HttpResponseMessage missingResponse = await client.GetAsync(
+            $"{BasePath}/sbl/instances/1337/{MissingGuid}?language=en"
+        );
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        ProblemDetails problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        ProblemDetails missingProblem =
+            await missingResponse.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("instance_not_found", problem.Type);
+        Assert.Equal(missingProblem.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal($"Could not find instance {HardDeletedGuid}", problem.Detail);
+        Assert.Equal($"Could not find instance {MissingGuid}", missingProblem.Detail);
     }
 
     /// <summary>

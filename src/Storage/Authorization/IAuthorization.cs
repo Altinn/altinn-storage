@@ -164,6 +164,16 @@ public interface IAuthorization
     public bool IsCalledByApp(InstanceInternal instance);
 
     /// <summary>
+    /// Whether <paramref name="instance"/> is hard deleted and the current user no longer may reach it. Users
+    /// keep access for <see cref="Configuration.GeneralSettings.HardDeletedInstanceUserAccessMinutes"/> after
+    /// the deletion, so that the app can show the receipt. The service owner that owns the app and the sync
+    /// adapter keep access until the cleanup removes the instance. Endpoints answer such an instance as they
+    /// answer an instance that does not exist, before they check authorization, so that a caller learns
+    /// neither its owner nor that it existed.
+    /// </summary>
+    public bool HasHardDeletedAccessEnded(InstanceInternal instance);
+
+    /// <summary>
     /// Sends in a request and get response with result of the request
     /// </summary>
     /// <param name="xacmlJsonRequest">The Xacml Json Request</param>

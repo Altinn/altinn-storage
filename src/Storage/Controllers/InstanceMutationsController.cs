@@ -1868,7 +1868,7 @@ public class InstanceMutationsController(
     {
         status.IsHardDeleted = true;
         status.IsSoftDeleted = true;
-        status.HardDeleted = now;
+        status.HardDeleted ??= now;
         status.SoftDeleted ??= now;
         return status;
     }

@@ -587,7 +587,7 @@ public class InstancesController : StorageControllerBase
         {
             instance.Status.IsHardDeleted = true;
             instance.Status.IsSoftDeleted = true;
-            instance.Status.HardDeleted = now;
+            instance.Status.HardDeleted ??= now;
             instance.Status.SoftDeleted ??= now;
             updateProperties.Add(nameof(instance.Status.IsHardDeleted));
             updateProperties.Add(nameof(instance.Status.HardDeleted));
@@ -1070,7 +1070,7 @@ public class InstancesController : StorageControllerBase
             true,
             cancellationToken
         );
-        if (instance is null)
+        if (instance is null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return Problem(
                 InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}.")
@@ -1200,7 +1200,7 @@ public class InstancesController : StorageControllerBase
             true,
             cancellationToken
         );
-        if (instance is null)
+        if (instance is null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return Problem(
                 InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}.")
@@ -1596,7 +1596,7 @@ public class InstancesController : StorageControllerBase
             cancellationToken
         );
 
-        if (instance is null)
+        if (instance is null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return Problem(
                 InstanceProblems.InstanceNotFound($"Unable to find instance {instanceGuid}")

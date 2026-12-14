@@ -222,7 +222,7 @@ public class DataLockController : StorageControllerBase
             cancellationToken
         );
 
-        if (instance == null)
+        if (instance == null || _authorizationService.HasHardDeletedAccessEnded(instance))
         {
             return (
                 null,

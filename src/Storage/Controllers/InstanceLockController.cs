@@ -23,6 +23,7 @@ namespace Altinn.Platform.Storage.Controllers;
 /// <param name="instanceRepository">the instance repository handler</param>
 /// <param name="instanceLockRepository">the instance lock repository</param>
 /// <param name="processAuthorizer">the process authorizer</param>
+/// <param name="authorizationService">the authorization service</param>
 /// <param name="logger">the logger</param>
 [Route("storage/api/v1/instances/{instanceOwnerPartyId:int}/{instanceGuid:guid}/lock")]
 [ApiController]
@@ -30,6 +31,7 @@ public class InstanceLockController(
     IInstanceRepository instanceRepository,
     IInstanceLockRepository instanceLockRepository,
     IProcessAuthorizer processAuthorizer,
+    IAuthorization authorizationService,
     ILogger<InstanceLockController> logger
 ) : StorageControllerBase
 {
@@ -99,7 +101,11 @@ public class InstanceLockController(
             cancellationToken
         );
 
-        if (instance is null || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString())
+        if (
+            instance is null
+            || instance.InstanceOwner.PartyId != instanceOwnerPartyId.ToString()
+            || authorizationService.HasHardDeletedAccessEnded(instance)
+        )
         {
             return Problem(
                 detail: "Instance not found.",

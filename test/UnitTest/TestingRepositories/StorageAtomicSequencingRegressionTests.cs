@@ -704,7 +704,7 @@ public class StorageAtomicSequencingRegressionTests : IClassFixture<StorageAtomi
     private static Task SetInstanceHardDeleted(Guid instanceGuid)
     {
         return PostgresUtil.RunSql(
-            $"update storage.instances set instance = jsonb_set(instance, '{{Status,IsHardDeleted}}', 'true'::jsonb) where alternateid = '{instanceGuid}'"
+            $"update storage.instances set instance = jsonb_set(jsonb_set(instance, '{{Status,IsHardDeleted}}', 'true'::jsonb), '{{Status,HardDeleted}}', to_jsonb(to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))) where alternateid = '{instanceGuid}'"
         );
     }
 

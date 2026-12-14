@@ -1304,4 +1304,166 @@ public class AuthorizationServiceTest
 
         return instances;
     }
+
+    [Theory]
+    [InlineData(null, 5, false, false, false)]
+    [InlineData(null, 11, false, false, true)]
+    [InlineData(null, null, false, false, true)]
+    [InlineData("ttd", 11, false, false, false)]
+    [InlineData("other", 11, false, false, true)]
+    [InlineData("digdir", 11, true, false, false)]
+    [InlineData(null, 11, false, true, false)]
+    public void HasHardDeletedAccessEnded_UsersLoseAccessAfterGracePeriod(
+        string org,
+        int? minutesSinceDeletion,
+        bool syncAdapter,
+        bool notHardDeleted,
+        bool expectAccessEnded
+    )
+    {
+        ClaimsIdentity identity = new("AuthenticationTypes.Federation");
+        if (org is not null)
+        {
+            identity.AddClaim(new Claim(AltinnCoreClaimTypes.Org, org));
+        }
+
+        if (syncAdapter)
+        {
+            identity.AddClaim(
+                new Claim("urn:altinn:scope", "altinn:storage/instances.syncadapter")
+            );
+        }
+
+        _httpContext.User = new ClaimsPrincipal(identity);
+        AuthorizationService service = AuthorizationServiceFactory.Create(
+            _pdpSimpleMock,
+            _instanceRepository,
+            _httpContext,
+            new GeneralSettings { HardDeletedInstanceUserAccessMinutes = 10 }
+        );
+        InstanceInternal instance = new()
+        {
+            Id = Guid.NewGuid(),
+            Org = "ttd",
+            AppId = "ttd/app",
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = !notHardDeleted,
+                HardDeleted = minutesSinceDeletion is { } minutes
+                    ? DateTime.UtcNow.AddMinutes(-minutes)
+                    : null,
+            },
+        };
+
+        bool accessEnded = service.HasHardDeletedAccessEnded(instance);
+
+        Assert.Equal(expectAccessEnded, accessEnded);
+    }
+
+    [Fact]
+    public async Task AuthorizeInstanceRequest_HardDeletedAfterGracePeriod_NotFoundWithoutPdp()
+    {
+        _httpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity("AuthenticationTypes.Federation")
+        );
+        AuthorizationService service = AuthorizationServiceFactory.Create(
+            _pdpSimpleMock,
+            _instanceRepository,
+            _httpContext
+        );
+        InstanceInternal instance = new()
+        {
+            Id = Guid.NewGuid(),
+            Org = "ttd",
+            AppId = "ttd/app",
+            InstanceOwner = new InstanceOwner { PartyId = "1337" },
+            Status = new InstanceStatus
+            {
+                IsHardDeleted = true,
+                HardDeleted = DateTime.UtcNow.AddDays(-1),
+            },
+        };
+
+        ProblemDetails problem = await service.AuthorizeInstanceRequest(instance, "read");
+
+        Assert.Equal(StatusCodes.Status404NotFound, problem?.Status);
+        Assert.Equal("instance_not_found", problem?.Type);
+        Assert.DoesNotContain("1337", problem?.Detail);
+        _pdpSimpleMock.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+    }
+
+    [Fact]
+    public async Task GetAuthorizedInstance_HardDeletedAfterGracePeriod_SameProblemAsMissingInstance()
+    {
+        _httpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity("AuthenticationTypes.Federation")
+        );
+        Guid instanceGuid = Guid.NewGuid();
+        Guid missingInstanceGuid = Guid.NewGuid();
+        Mock<IInstanceRepository> instanceRepository = new();
+        instanceRepository
+            .Setup(r => r.GetOne(instanceGuid, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+                new InstanceInternal
+                {
+                    Id = instanceGuid,
+                    Org = "ttd",
+                    AppId = "ttd/app",
+                    InstanceOwner = new InstanceOwner { PartyId = "1337" },
+                    Status = new InstanceStatus
+                    {
+                        IsHardDeleted = true,
+                        HardDeleted = DateTime.UtcNow.AddDays(-1),
+                    },
+                }
+            );
+        AuthorizationService service = AuthorizationServiceFactory.Create(
+            _pdpSimpleMock,
+            instanceRepository,
+            _httpContext
+        );
+
+        (InstanceInternal instance, ProblemDetails problem) = await service.GetAuthorizedInstance(
+            1000,
+            instanceGuid,
+            "read",
+            false,
+            CancellationToken.None
+        );
+        (_, ProblemDetails missingProblem) = await service.GetAuthorizedInstance(
+            1000,
+            missingInstanceGuid,
+            "read",
+            false,
+            CancellationToken.None
+        );
+
+        // The caller asked with another party than the owner, and must learn neither the owner nor that
+        // the instance existed.
+        Assert.Null(instance);
+        Assert.Equal(StatusCodes.Status404NotFound, problem?.Status);
+        Assert.Equal(missingProblem.Type, problem.Type);
+        Assert.Equal(missingProblem.Title, problem.Title);
+        Assert.Equal(
+            missingProblem.Detail.Replace(missingInstanceGuid.ToString(), instanceGuid.ToString()),
+            problem.Detail
+        );
+        Assert.DoesNotContain("1337", problem.Detail);
+        _pdpSimpleMock.Verify(
+            pdp =>
+                pdp.GetDecisionForRequest(
+                    It.IsAny<XacmlJsonRequestRoot>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+    }
 }
