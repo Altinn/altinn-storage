@@ -1595,47 +1595,48 @@ public class InstanceMutationsControllerUnitTests
         fixture.Pdp.VerifyAsked(AuthorizationActions.Delete, Times.Once());
     }
 
-    [Fact]
-    public async Task CommitMutation_DeleteInstanceHard_WithExpectedProcessingButNoTerminalState_ReturnsBadRequest()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task CommitMutation_WorkflowDeleteBeforeRelease_RequiresEndedProcessWithoutCurrentTask(
+        bool ended,
+        bool hasCurrentTask
+    )
     {
         Guid instanceGuid = Guid.NewGuid();
-        InstanceInternal instanceInternal = CreateAggregateInstanceInternal(instanceGuid, []);
-        instanceInternal.Process = new ProcessState { Status = ProcessStatus.Processing };
+        InstanceInternal instance = CreateAggregateInstanceInternal(
+            instanceGuid,
+            [],
+            new StorageVersions(12, 8)
+        );
+        instance.Process = new ProcessState
+        {
+            Status = ProcessStatus.Processing,
+            Ended = ended ? DateTime.UtcNow : null,
+            CurrentTask = hasCurrentTask ? new ProcessElementInfo { ElementId = "Task_1" } : null,
+        };
         AggregateMutationFixture fixture = CreateAggregateMutationFixture(
             instanceGuid,
-            instanceInternal,
+            instance,
             CreateAggregateApplication(),
-            """
-            {
-              "expectedProcessStatus": "processing",
-              "deleteInstance": {
-                "hard": true
-              }
-            }
-            """
+            """{"expectedProcessStatus":"processing","deleteInstance":{"hard":true}}"""
         );
 
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
             instanceGuid,
-            CancellationToken.None
+            CancellationToken.None,
+            ifInstanceVersionMatch: "12",
+            ifProcessStateVersionMatch: "8",
+            idempotencyKeyHeader: Guid.NewGuid().ToString()
         );
 
         await AssertMutationProblemAsync(
             result.Result,
-            StatusCodes.Status400BadRequest,
-            "invalid_mutation_request",
-            "deleteInstance cannot be combined with other aggregate mutation operations."
+            StatusCodes.Status409Conflict,
+            "process_not_ended"
         );
-        fixture.InstanceRepository.Verify(
-            repository =>
-                repository.GetOne(
-                    It.IsAny<Guid>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<CancellationToken>()
-                ),
-            Times.Never
-        );
+        fixture.Pdp.VerifyAsked(AuthorizationActions.Delete, Times.Once());
         InstanceMutationAsserts.VerifyApplyNever(fixture.MutationRepository);
     }
 
@@ -1823,8 +1824,8 @@ public class InstanceMutationsControllerUnitTests
 #pragma warning restore xUnit1026
 
     [Theory]
-    [MemberData(nameof(InvalidTerminalDeleteInstanceRequests))]
-    public async Task CommitMutation_DeleteInstanceTerminalWorkflowCommit_WhenShapeIsInvalid_ReturnsBadRequest(
+    [MemberData(nameof(InvalidWorkflowDeleteInstanceRequests))]
+    public async Task CommitMutation_WorkflowDelete_WhenShapeIsInvalid_ReturnsBadRequest(
         string mutationJson
     )
     {
@@ -1854,11 +1855,15 @@ public class InstanceMutationsControllerUnitTests
     }
 
     [Theory]
-    [InlineData(StorageHeaders.IfInstanceVersionMatch)]
-    [InlineData(StorageHeaders.IfProcessStateVersionMatch)]
-    [InlineData(StorageHeaders.IdempotencyKey)]
-    public async Task CommitMutation_DeleteInstanceTerminalWorkflowCommit_WhenWorkflowHeaderIsMissing_ReturnsBadRequest(
-        string missingHeader
+    [InlineData(StorageHeaders.IfInstanceVersionMatch, false)]
+    [InlineData(StorageHeaders.IfProcessStateVersionMatch, false)]
+    [InlineData(StorageHeaders.IdempotencyKey, false)]
+    [InlineData(StorageHeaders.IfInstanceVersionMatch, true)]
+    [InlineData(StorageHeaders.IfProcessStateVersionMatch, true)]
+    [InlineData(StorageHeaders.IdempotencyKey, true)]
+    public async Task CommitMutation_WorkflowDelete_WhenWorkflowHeaderIsMissing_ReturnsBadRequest(
+        string missingHeader,
+        bool release
     )
     {
         Guid instanceGuid = Guid.NewGuid();
@@ -1866,21 +1871,21 @@ public class InstanceMutationsControllerUnitTests
             instanceGuid,
             CreateAggregateInstanceInternal(instanceGuid, []),
             CreateAggregateApplication(),
-            """
-            {
-              "expectedProcessStatus": "processing",
-              "processState": {
-                "state": {
-                  "status": "idle",
-                  "ended": "2026-06-07T08:09:10Z",
-                  "endEvent": "EndEvent_1"
+            release
+                ? """
+                {
+                  "expectedProcessStatus": "processing",
+                  "processState": {
+                    "state": {
+                      "status": "idle",
+                      "ended": "2026-06-07T08:09:10Z",
+                      "endEvent": "EndEvent_1"
+                    }
+                  },
+                  "deleteInstance": { "hard": true }
                 }
-              },
-              "deleteInstance": {
-                "hard": true
-                }
-            }
-            """
+                """
+                : """{"expectedProcessStatus":"processing","deleteInstance":{"hard":true}}"""
         );
         ActionResult<InstanceMutationResponse> result = await fixture.Sut.CommitMutation(
             555,
@@ -2042,7 +2047,7 @@ public class InstanceMutationsControllerUnitTests
         };
     }
 
-    public static TheoryData<string> InvalidTerminalDeleteInstanceRequests()
+    public static TheoryData<string> InvalidWorkflowDeleteInstanceRequests()
     {
         const string endedState = """
             "processState": {
@@ -2055,6 +2060,20 @@ public class InstanceMutationsControllerUnitTests
             """;
         return new()
         {
+            """
+            {
+              "expectedProcessStatus": "processing",
+              "processState": { "events": [{ "eventType": "process_EndEvent", "user": { "orgId": "ttd" } }] },
+              "deleteInstance": { "hard": true }
+            }
+            """,
+            """
+            {
+              "expectedProcessStatus": "processing",
+              "addCompleteConfirmation": true,
+              "deleteInstance": { "hard": true }
+            }
+            """,
             {
                 $$"""
                 {

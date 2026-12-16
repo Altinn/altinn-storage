@@ -94,7 +94,9 @@ public class InstanceMutationsController(
     /// <c>processState.state</c> cannot be combined with data-element creates, updates, or deletes
     /// (400). A data-element create, update, or delete of a data type with <c>taskIds</c> returns 409
     /// unless the instance's current task is in <c>taskIds</c>; once the process has ended, elements
-    /// of a data type with <c>autoDeleteOnProcessEnd</c> may still be deleted.
+    /// of a data type with <c>autoDeleteOnProcessEnd</c> may still be deleted. A save that expects
+    /// <c>processing</c> and hard-deletes the instance without a process state returns 409 unless the
+    /// stored process has ended.
     /// A request with no operations and an idempotency key is a lookup that commits nothing and needs
     /// only <c>write</c> on the instance. When a mutation is committed under the key it returns that
     /// mutation's replay, 412 when the instance has moved past the version the mutation produced or
@@ -620,6 +622,17 @@ public class InstanceMutationsController(
                 instance,
                 mutationRequest.ExpectedProcessStatus
             );
+
+            // A save that carries the process state ends the process itself.
+            if (
+                mutationRequest.DeleteInstance is not null
+                && mutationRequest.ExpectedProcessStatus == ProcessStatus.Processing
+                && mutationRequest.ProcessState?.State is null
+                && instance.Process is not { Ended: not null, CurrentTask: null }
+            )
+            {
+                return (null, InstanceProblems.ProcessNotEnded());
+            }
 
             ProblemDetails taskBindingProblem = ValidateTaskBindings(
                 mutationRequest,
@@ -1725,16 +1738,19 @@ public class InstanceMutationsController(
             || request.PresentationTexts?.Count > 0
             || request.AddCompleteConfirmation
             || request.Substatus is not null;
+        bool hasProcessChanges =
+            request.ProcessState?.State is not null || request.ProcessState?.Events?.Count > 0;
         bool isStandaloneDelete =
-            !hasUnrelatedMutationOperations
+            !hasProcessChanges
             && request.DeleteDataElements?.Count is not > 0
-            && request.ProcessState?.State is null
-            && request.ProcessState?.Events?.Count is not > 0
             && request.ExpectedProcessStatus is null or ProcessStatus.Idle;
-        bool isTerminalWorkflowDelete =
-            !hasUnrelatedMutationOperations
-            && IsTerminalWorkflowDeleteInstanceRequest(request, preconditions, idempotencyKey);
-        if (!isStandaloneDelete && !isTerminalWorkflowDelete)
+        bool isWorkflowDelete =
+            request.ExpectedProcessStatus == ProcessStatus.Processing
+            && preconditions.InstanceVersion is not null
+            && preconditions.ProcessStateVersion is not null
+            && idempotencyKey is not null
+            && (!hasProcessChanges || IsTerminalWorkflowDeleteState(request.ProcessState.State));
+        if (hasUnrelatedMutationOperations || (!isStandaloneDelete && !isWorkflowDelete))
         {
             return InvalidMutationRequest(
                 "deleteInstance cannot be combined with other aggregate mutation operations."
@@ -1787,25 +1803,13 @@ public class InstanceMutationsController(
         return null;
     }
 
-    private static bool IsTerminalWorkflowDeleteInstanceRequest(
-        InstanceMutationRequest request,
-        VersionPreconditions preconditions,
-        Guid? idempotencyKey
-    )
-    {
-        // The process-ending workflow save is the only mixed hard-delete mutation. Its ended
-        // process state, status handoff, version fences, and retry identity make it distinct
-        // from an ordinary client combining deletion with unrelated aggregate operations.
-        ProcessState processState = request.ProcessState?.State;
-        return processState?.Ended is not null
-            && processState.CurrentTask is null
-            && !string.IsNullOrWhiteSpace(processState.EndEvent)
-            && processState.Status == ProcessStatus.Idle
-            && request.ExpectedProcessStatus == ProcessStatus.Processing
-            && preconditions.InstanceVersion is not null
-            && preconditions.ProcessStateVersion is not null
-            && idempotencyKey is not null;
-    }
+    // Earlier v9 app versions hard-delete the instance in the save that sets the process status
+    // to idle.
+    private static bool IsTerminalWorkflowDeleteState(ProcessState processState) =>
+        processState?.Ended is not null
+        && processState.CurrentTask is null
+        && !string.IsNullOrWhiteSpace(processState.EndEvent)
+        && processState.Status == ProcessStatus.Idle;
 
     private static ProblemDetails ValidateProcessStateRequest(InstanceMutationRequest request)
     {
