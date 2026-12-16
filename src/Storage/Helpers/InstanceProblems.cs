@@ -111,6 +111,19 @@ internal static class InstanceProblems
         };
 
     /// <summary>
+    /// 409: a save that expects <c>processing</c> may hard-delete the instance only after the process
+    /// has ended.
+    /// </summary>
+    internal static ProblemDetails ProcessNotEnded() =>
+        new()
+        {
+            Status = StatusCodes.Status409Conflict,
+            Type = "process_not_ended",
+            Title = "Process not ended",
+            Detail = "The workflow cannot delete the instance before the process has ended.",
+        };
+
+    /// <summary>
     /// 409: the process status of the instance does not allow the change.
     /// </summary>
     internal static ProblemDetails ProcessStatusConflict(
