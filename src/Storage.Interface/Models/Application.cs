@@ -178,6 +178,13 @@ public class Application : ChangableElement
     [JsonProperty(PropertyName = "status")]
     public AppStatus? Status { get; set; }
 
+    /// <summary>
+    /// Gets or sets whether the instance owner's full national identity number is shown inside an instance of the
+    /// application, such as on its receipt and in its PDF. When not set, the platform's default applies, which masks it.
+    /// </summary>
+    [JsonProperty(PropertyName = "showFullNationalIdentityNumber")]
+    public bool? ShowFullNationalIdentityNumber { get; set; }
+
     /// <inheritdoc/>
     public override string ToString()
     {
