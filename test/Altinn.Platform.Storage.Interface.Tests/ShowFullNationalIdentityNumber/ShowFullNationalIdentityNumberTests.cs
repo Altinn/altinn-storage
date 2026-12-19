@@ -1,8 +1,9 @@
 using System;
+using System.Text.Json;
 using Altinn.Platform.Storage.Interface.Models;
 using Newtonsoft.Json;
 using Xunit;
-using TextJson = System.Text.Json;
+using TextJson = System.Text.Json.JsonSerializer;
 
 namespace Altinn.Platform.Storage.Interface.Tests.ShowFullNationalIdentityNumber;
 
@@ -16,12 +17,12 @@ public class ShowFullNationalIdentityNumberTests
 {
     private const string WireName = "showFullNationalIdentityNumber";
 
-    private static readonly TextJson.JsonSerializerOptions _camelCase = new()
+    private static readonly JsonSerializerOptions _camelCase = new()
     {
-        PropertyNamingPolicy = TextJson.JsonNamingPolicy.CamelCase,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    private static readonly TextJson.JsonSerializerOptions _persisted = new();
+    private static readonly JsonSerializerOptions _persisted = new();
 
     [Theory]
     [InlineData(true)]
@@ -49,10 +50,10 @@ public class ShowFullNationalIdentityNumberTests
         Application application = new() { Id = "ttd/app" };
 
         Assert.DoesNotContain(WireName, JsonConvert.SerializeObject(application));
-        Assert.DoesNotContain(WireName, TextJson.JsonSerializer.Serialize(application, _camelCase));
+        Assert.DoesNotContain(WireName, TextJson.Serialize(application, _camelCase));
         Assert.DoesNotContain(
             WireName,
-            TextJson.JsonSerializer.Serialize(application, _persisted),
+            TextJson.Serialize(application, _persisted),
             StringComparison.OrdinalIgnoreCase
         );
     }
@@ -65,8 +66,8 @@ public class ShowFullNationalIdentityNumberTests
         Application application = new() { Id = "ttd/app", ShowFullNationalIdentityNumber = value };
 
         string newtonsoftJson = JsonConvert.SerializeObject(application);
-        string camelCaseJson = TextJson.JsonSerializer.Serialize(application, _camelCase);
-        string persistedJson = TextJson.JsonSerializer.Serialize(application, _persisted);
+        string camelCaseJson = TextJson.Serialize(application, _camelCase);
+        string persistedJson = TextJson.Serialize(application, _persisted);
 
         Assert.Contains($"\"{WireName}\":{(value ? "true" : "false")}", newtonsoftJson);
         // Storage persists with default System.Text.Json options, so the key in the database is the property name
@@ -83,7 +84,7 @@ public class ShowFullNationalIdentityNumberTests
         JsonConvert.DeserializeObject<Application>(json)
         ?? throw new InvalidOperationException("Newtonsoft read no application");
 
-    private static Application ReadTextJson(string json, TextJson.JsonSerializerOptions options) =>
-        TextJson.JsonSerializer.Deserialize<Application>(json, options)
+    private static Application ReadTextJson(string json, JsonSerializerOptions options) =>
+        TextJson.Deserialize<Application>(json, options)
         ?? throw new InvalidOperationException("System.Text.Json read no application");
 }
