@@ -256,6 +256,32 @@ public class ApplicationTests : IClassFixture<ApplicationFixture>
     }
 
     /// <summary>
+    /// The choice to show the full national identity number is stored on create, and an update replaces it,
+    /// including with no choice at all
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task Application_ShowFullNationalIdentityNumber_IsStoredAndReplaced(
+        bool? updatedValue
+    )
+    {
+        // Arrange
+        _a1.ShowFullNationalIdentityNumber = true;
+        await _applicationFixture.ApplicationRepo.Create(_a1);
+        Application created = await _applicationFixture.ApplicationRepo.FindOne(AppId1, "ttd");
+        _a1.ShowFullNationalIdentityNumber = updatedValue;
+
+        // Act
+        await _applicationFixture.ApplicationRepo.Update(_a1);
+        Application updated = await _applicationFixture.ApplicationRepo.FindOne(AppId1, "ttd");
+
+        // Assert
+        Assert.True(created.ShowFullNationalIdentityNumber);
+        Assert.Equal(updatedValue, updated.ShowFullNationalIdentityNumber);
+    }
+
+    /// <summary>
     /// FindOne returns null after Delete, not the cached application
     /// </summary>
     [Fact]

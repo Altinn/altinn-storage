@@ -3641,6 +3641,10 @@
           "status": {
             "$ref": "#/components/schemas/AppStatus"
           },
+          "showFullNationalIdentityNumber": {
+            "type": "boolean",
+            "nullable": true
+          },
           "created": {
             "type": "string",
             "format": "date-time",

@@ -603,6 +603,7 @@ public class PersistedJsonContractTests
                 },
             ],
             Status = AppStatus.Completed,
+            ShowFullNationalIdentityNumber = true,
             Created = _created,
             CreatedBy = "ttd",
             LastChanged = _changed,
