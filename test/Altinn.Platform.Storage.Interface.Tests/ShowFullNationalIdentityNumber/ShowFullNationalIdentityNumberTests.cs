@@ -51,8 +51,9 @@ public class ShowFullNationalIdentityNumberTests
         Assert.DoesNotContain(WireName, JsonConvert.SerializeObject(application));
         Assert.DoesNotContain(WireName, TextJson.JsonSerializer.Serialize(application, _camelCase));
         Assert.DoesNotContain(
-            nameof(Application.ShowFullNationalIdentityNumber),
-            TextJson.JsonSerializer.Serialize(application, _persisted)
+            WireName,
+            TextJson.JsonSerializer.Serialize(application, _persisted),
+            StringComparison.OrdinalIgnoreCase
         );
     }
 
@@ -68,6 +69,11 @@ public class ShowFullNationalIdentityNumberTests
         string persistedJson = TextJson.JsonSerializer.Serialize(application, _persisted);
 
         Assert.Contains($"\"{WireName}\":{(value ? "true" : "false")}", newtonsoftJson);
+        // Storage persists with default System.Text.Json options, so the key in the database is the property name
+        Assert.Contains(
+            $"\"{nameof(Application.ShowFullNationalIdentityNumber)}\":{(value ? "true" : "false")}",
+            persistedJson
+        );
         Assert.Equal(value, ReadNewtonsoft(newtonsoftJson).ShowFullNationalIdentityNumber);
         Assert.Equal(value, ReadTextJson(camelCaseJson, _camelCase).ShowFullNationalIdentityNumber);
         Assert.Equal(value, ReadTextJson(persistedJson, _persisted).ShowFullNationalIdentityNumber);
