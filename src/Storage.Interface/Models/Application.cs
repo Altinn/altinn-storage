@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using Altinn.Platform.Storage.Interface.Enums;
 using Newtonsoft.Json;
-using TextJson = System.Text.Json.Serialization;
 
 namespace Altinn.Platform.Storage.Interface.Models;
 
@@ -184,7 +183,6 @@ public class Application : ChangableElement
     /// application, such as on its receipt and in its PDF. When not set, the platform's default applies, which masks it.
     /// </summary>
     [JsonProperty(PropertyName = "showFullNationalIdentityNumber")]
-    [TextJson.JsonIgnore(Condition = TextJson.JsonIgnoreCondition.WhenWritingNull)]
     public bool? ShowFullNationalIdentityNumber { get; set; }
 
     /// <inheritdoc/>

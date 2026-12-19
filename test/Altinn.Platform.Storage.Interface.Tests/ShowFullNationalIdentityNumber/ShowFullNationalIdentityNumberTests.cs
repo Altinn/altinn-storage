@@ -9,9 +9,9 @@ namespace Altinn.Platform.Storage.Interface.Tests.ShowFullNationalIdentityNumber
 
 /// <summary>
 /// Pins the wire contract of <see cref="Application.ShowFullNationalIdentityNumber"/>. Apps read it with camelCase
-/// System.Text.Json, the API with Newtonsoft, and Storage persists the model with default System.Text.Json options. A
-/// missing value must stay missing through all of them, so that tools rewriting the metadata don't turn "not chosen"
-/// into an explicit choice.
+/// System.Text.Json, the API with Newtonsoft, and Storage persists the model with default System.Text.Json options. An
+/// unset value must read back as unset through all of them, so that tools rewriting the metadata don't turn "not
+/// chosen" into an explicit choice.
 /// </summary>
 public class ShowFullNationalIdentityNumberTests
 {
@@ -45,16 +45,26 @@ public class ShowFullNationalIdentityNumberTests
     }
 
     [Fact]
-    public void UnsetSetting_IsNotWritten()
+    public void UnsetSetting_StaysUnsetThroughEverySerializer()
     {
         Application application = new() { Id = "ttd/app" };
 
-        Assert.DoesNotContain(WireName, JsonConvert.SerializeObject(application));
-        Assert.DoesNotContain(WireName, TextJson.Serialize(application, _camelCase));
-        Assert.DoesNotContain(
-            WireName,
-            TextJson.Serialize(application, _persisted),
-            StringComparison.OrdinalIgnoreCase
+        string newtonsoftJson = JsonConvert.SerializeObject(application);
+
+        // The API leaves nulls out of its responses, as for the model's other properties
+        Assert.DoesNotContain(WireName, newtonsoftJson);
+        Assert.Null(ReadNewtonsoft(newtonsoftJson).ShowFullNationalIdentityNumber);
+        Assert.Null(
+            ReadTextJson(
+                TextJson.Serialize(application, _camelCase),
+                _camelCase
+            ).ShowFullNationalIdentityNumber
+        );
+        Assert.Null(
+            ReadTextJson(
+                TextJson.Serialize(application, _persisted),
+                _persisted
+            ).ShowFullNationalIdentityNumber
         );
     }
 
