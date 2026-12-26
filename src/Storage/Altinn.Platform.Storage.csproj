@@ -38,7 +38,7 @@
     <PackageReference Include="Npgsql.OpenTelemetry" Version="11.0.0" />
     <PackageReference Include="WolverineFx" Version="6.67.1" />
     <PackageReference Include="WolverineFx.AzureServiceBus" Version="6.67.1" />
-    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="6.67.1" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="7.4.1" />
     <PackageReference Include="Parquet.Net" Version="6.1.0" />
   </ItemGroup>
 
