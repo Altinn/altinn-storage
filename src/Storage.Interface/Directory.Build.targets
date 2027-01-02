@@ -1,6 +1,6 @@
 <Project>
     <ItemGroup>
-        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.100" Condition="'$(IntegrationBuild)' != 'true'">
+        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.101" Condition="'$(IntegrationBuild)' != 'true'">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
         </PackageReference>
